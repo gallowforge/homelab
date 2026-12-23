@@ -1,0 +1,35 @@
+# Uptime Kuma: probes every endpoint once a minute and alerts on its own channel.
+# The heartbeat is withheld while this container is unhealthy, so a hung prober
+# is noticed from outside (docs/monitoring-and-alerts.md).
+#
+# No host port: the interface is https://<HOMELAB_DOMAIN>:8446 through Caddy.
+#
+# Update policy: automatic within Uptime Kuma 2 (louislam/uptime-kuma:2). A new
+# major version lives on its own tag and migrates the whole database on first
+# start: that is a deliberate job (back up data/ first), never a casual tag edit.
+services:
+  uptime-kuma:
+    image: louislam/uptime-kuma:2
+    container_name: uptime-kuma
+    restart: unless-stopped
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+    environment:
+      - TZ=${HOMELAB_TZ:?run this through 'homelab compose' so /etc/homelab/homelab.conf is read}
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+    networks:
+      - proxy        # monitors reach vaultwarden and couchdb by container name
+    extra_hosts:
+      # A monitor for the front door must use the real TLS name, and a container
+      # may resolve that name to another address than clients do. Pinning it to
+      # the address clients use (the tailnet address when the tailnet is on,
+      # else the LAN address) makes that monitor exercise the same path:
+      # network, certificate, Caddy, app.
+      - "${HOMELAB_DOMAIN:?set HOMELAB_DOMAIN in /etc/homelab/homelab.conf}:${HOMELAB_FRONT_IP:?run this through 'homelab compose' so /etc/homelab/homelab.conf is read}"
+    volumes:
+      - ./data:/app/data
+networks:
+  proxy:
+    external: true   # created by: sudo _host/install.sh --bootstrap

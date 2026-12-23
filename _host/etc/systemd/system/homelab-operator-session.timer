@@ -1,0 +1,10 @@
+[Unit]
+Description=Every 10 minutes: start the AI operator's session again if it exited
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=10min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

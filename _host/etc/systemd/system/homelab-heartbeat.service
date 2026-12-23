@@ -1,0 +1,12 @@
+[Unit]
+Description=Dead-man switch: ping an outside service while this server and its watchers are well
+Documentation=file://@@REPO@@/docs/monitoring-and-alerts.md
+Wants=network-online.target
+After=network-online.target
+# Deliberately NO OnFailure=: the outside service alerts when the pings stop,
+# so a local alert would only double it.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/homelab-heartbeat
+TimeoutStartSec=2min

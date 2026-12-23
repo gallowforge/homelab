@@ -1,0 +1,138 @@
+#!/bin/bash
+# homelab-health - the daily check for what an uptime prober cannot see.
+#
+# A prober answers "does this endpoint respond". It cannot tell that last
+# night's backup was never verified, that no copy left the server, that a
+# container is crash-looping, that the served certificate is stale, that the two
+# resolvers disagree, or that a host file was edited by hand.
+#
+#   homelab-health              check, alert through homelab-notify
+#   homelab-health --dry-run    check and print what WOULD be sent; sends
+#                               nothing and writes no state
+#   homelab-health --list       the categories, and the check file each lives in
+#
+# The checks are the files in /usr/local/lib/homelab/checks, run in name order.
+# Each one declares its categories and calls `problem` for what it finds:
+#
+#   category <name> [repeat-hours]     an alert topic (default: repeat every 20 h)
+#   problem <category> <priority> <text>
+#   note <text>                        a line for the log, not an alert
+#
+# Adding a check is adding a file there (and a line to _host/MANIFEST); see
+# docs/monitoring-and-alerts.md, "Adding a check".
+#
+# Alerts: one push per CATEGORY, deduplicated by homelab-notify (key
+# health-<category>), repeated while it persists, and one all-clear when it
+# clears. Exit 0 = the check ran (problems are reported by push, not by exit
+# code); non-zero = the checker itself broke, which OnFailure=homelab-failure@
+# reports.
+#
+# State (only on real runs): /var/lib/homelab/health/. `last-run` is rewritten
+# on every real run; homelab-heartbeat withholds its ping when that stops.
+# shellcheck disable=SC2034,SC2329  # the helpers and variables below are used by the sourced check files
+set -uo pipefail
+export LC_ALL=C
+
+# shellcheck source=_host/usr/local/lib/homelab/common.sh
+. "${HOMELAB_LIB:-/usr/local/lib/homelab}/common.sh"
+hl_load HOMELAB_OPERATOR HOMELAB_REPO
+
+NOTIFY=${HOMELAB_NOTIFY_BIN:-/usr/local/sbin/homelab-notify}
+BACKUP_ENGINE=${HOMELAB_BACKUP_ENGINE:-/usr/local/sbin/homelab-backup}
+CHECKS=${HOMELAB_HEALTH_CHECKS:-$HL_LIB/checks}
+STATE=$HL_STATE/health
+REPO=$(hl_path "$HOMELAB_REPO")
+NOW=$(date +%s)
+DRY=0; MODE=run
+case "${1:-}" in
+  --dry-run) DRY=1 ;;
+  --list) MODE=list ;;
+  -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+  '') ;;
+  *) echo "unknown argument: $1" >&2; exit 2 ;;
+esac
+[ "$MODE" = list ] || hl_need_root
+
+declare -A PROB=()        # PROB[category] = newline-separated problem lines
+declare -A PRIO=()        # highest priority seen per category
+declare -A EVERY=()       # hours between repeats while the problem persists
+declare -A FROM=()        # the check file that declared the category
+CATEGORIES=()
+TOTAL=0
+CHECK=""
+
+log()  { echo "$*"; }
+note() { echo "  $*"; }
+rank() { case "$1" in urgent) echo 5 ;; high) echo 4 ;; default) echo 3 ;; low) echo 2 ;; *) echo 1 ;; esac; }
+category() { # category <name> [repeat-hours]
+  [ -n "${FROM[$1]+x}" ] && return 0
+  CATEGORIES+=("$1"); EVERY[$1]=${2:-20}; FROM[$1]=$CHECK
+}
+problem() { # problem <category> <priority> <text>
+  local c=$1 p=$2
+  [ -n "${FROM[$c]+x}" ] || category "$c"
+  PROB[$c]+="${PROB[$c]:+$'\n'}$3"
+  if [ "$(rank "$p")" -gt "$(rank "${PRIO[$c]:-min}")" ]; then PRIO[$c]=$p; fi
+  TOTAL=$((TOTAL + 1))
+  log "PROBLEM [$c/$p] $3"
+}
+save_state() { # save_state <name> <content>: real runs only, and only when it changed
+  [ "$DRY" = 1 ] && return 0
+  mkdir -p "$STATE" 2>/dev/null
+  [ "$(cat "$STATE/$1" 2>/dev/null)" = "$2" ] && return 0
+  printf '%s\n' "$2" > "$STATE/$1"
+}
+read_state() { cat "$STATE/$1" 2>/dev/null; }
+# first_seen <name>: the epoch this condition was first seen (recorded now if new)
+first_seen() {
+  local t
+  t=$(read_state "$1"); case "$t" in ''|*[!0-9]*) t=$NOW; save_state "$1" "$t" ;; esac
+  printf '%s' "$t"
+}
+clear_seen() { # clear_seen <name>: the condition is gone; forget when it was first seen
+  [ "$DRY" = 1 ] && return 0
+  rm -f -- "${STATE:?}/${1:?}"
+}
+
+shopt -s nullglob
+files=("$CHECKS"/[0-9]*.sh)
+shopt -u nullglob
+[ ${#files[@]} -gt 0 ] || { echo "no check files in $CHECKS" >&2; exit 2; }
+
+if [ "$MODE" = list ]; then
+  for f in "${files[@]}"; do
+    CHECK=$(basename "$f")
+    while read -r _ c _; do printf '%-16s %s\n' "$c" "$CHECK"; done < <(grep -E '^category ' "$f")
+  done
+  exit 0
+fi
+
+for f in "${files[@]}"; do
+  CHECK=$(basename "$f" .sh)
+  # A check may `return` early when its feature is switched off.
+  # shellcheck disable=SC1090  # the check files are found at run time
+  . "$f"
+done
+
+# ---- report -----------------------------------------------------------------
+[ "$DRY" = 1 ] || { mkdir -p "$STATE" && date +%s > "$STATE/last-run"; }
+bad=0
+for c in "${CATEGORIES[@]}"; do
+  if [ -n "${PROB[$c]:-}" ]; then
+    bad=$((bad + 1))
+    if [ "$DRY" = 1 ]; then
+      log "WOULD SEND [${PRIO[$c]}] $HOMELAB_NAME: $c"
+    else
+      "$NOTIFY" --key "health-$c" --every "${EVERY[$c]}" "${PRIO[$c]}" "$HOMELAB_NAME: $c" "${PROB[$c]}"
+    fi
+  elif [ "$DRY" = 0 ]; then
+    "$NOTIFY" --resolve "health-$c" default "$HOMELAB_NAME: $c is fine again" "Today's health check found nothing wrong in '$c'."
+  fi
+done
+
+if [ "$TOTAL" -eq 0 ]; then
+  log "all healthy (${#CATEGORIES[@]} categories checked)"
+else
+  log "$TOTAL problem(s) in $bad of ${#CATEGORIES[@]} categories"
+fi
+exit 0

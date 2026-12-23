@@ -1,0 +1,67 @@
+#!/bin/bash
+# homelab-operator-wake - put one line into the operator's agent session.
+#
+# The AI operator (docs/operator-charter.md) does not run continuously: it acts
+# when something wakes it. This types one fixed-form line into its terminal
+# session (tmux session "homelab-operator", owned by the operator account).
+#
+#   homelab-operator-wake tick                  the daily round (homelab-operator-tick.timer)
+#   homelab-operator-wake alert <key> <title>   called by homelab-notify when an alert goes out
+#   homelab-operator-wake --dry-run ...         print the line instead of sending it
+#
+# The line is deliberately short: the instructions live in the charter, which is
+# versioned, not in this script. An alert passes only its key and title, reduced
+# to a safe character set - never log text, never secrets. A wake-up is not the
+# owner speaking, and the line says so.
+#
+# Failure-tolerant like homelab-notify: a wake-up that cannot be delivered must
+# never break the thing that asked for it, so this ALWAYS exits 0. The push to
+# the person is the alert path that matters; this one is extra.
+set -uo pipefail
+# shellcheck source=_host/usr/local/lib/homelab/common.sh
+. "${HOMELAB_LIB:-/usr/local/lib/homelab}/common.sh"
+SESSION=homelab-operator
+ALERT_MIN_GAP=1200                # at most one alert wake-up per 20 min: a storm is one event
+
+DRY=0; [ "${1:-}" = --dry-run ] && { DRY=1; shift; }
+kind=${1:-}
+clean() { printf '%s' "$1" | tr -c 'A-Za-z0-9 ._:@/-' ' ' | tr -s ' ' | cut -c1-120; }
+log() { logger -t homelab-operator-wake -- "$1" 2>/dev/null || true; echo "homelab-operator-wake: $1" >&2; }
+
+# shellcheck disable=SC2119  # a broken settings file must not break the caller
+( hl_load ) >/dev/null 2>&1 || { log "settings file missing or invalid - nothing sent"; exit 0; }
+# shellcheck disable=SC2119
+hl_load
+CHARTER="$HOMELAB_REPO/docs/operator-charter.md"
+
+case "$kind" in
+  tick)  line="[operator tick $(date +%F)] Automated daily wake-up, not a message from the owner. Follow $CHARTER." ;;
+  alert) line="[operator alert $(date '+%F %H:%M')] Automated, not from the owner. An alert just went out: key=$(clean "${2:-none}") title=$(clean "${3:-}"). Investigate as $CHARTER says." ;;
+  *)     echo "usage: homelab-operator-wake [--dry-run] tick | alert <key> <title>" >&2; exit 0 ;;
+esac
+
+[ "$DRY" = 1 ] && { echo "$line"; exit 0; }
+[ "$HOMELAB_AGENT" = on ] || { log "HOMELAB_AGENT is off - nothing sent"; exit 0; }
+if [ "$kind" = alert ]; then
+  [ -e "$HL_MAINT_FLAG" ] && { log "maintenance flag present - alert wake-up skipped"; exit 0; }
+  s=$HL_RUN/operator-last-alert-wake; now=$(date +%s)
+  last=$(cat "$s" 2>/dev/null || echo 0); case "$last" in ''|*[!0-9]*) last=0 ;; esac
+  [ $((now - last)) -lt "$ALERT_MIN_GAP" ] && { log "alert wake-up suppressed (last one $(( (now - last) / 60 )) min ago)"; exit 0; }
+  mkdir -p "$HL_RUN" 2>/dev/null; echo "$now" > "$s" 2>/dev/null || true
+fi
+
+if ! hl_as_operator tmux has-session -t "$SESSION" 2>/dev/null; then
+  log "no tmux session '$SESSION' - $kind wake-up not delivered (homelab-operator-session starts it)"; exit 0
+fi
+# Only type into the pane when the agent is the foreground program there:
+# otherwise the line would be executed by the shell.
+fg=$(hl_as_operator tmux list-panes -t "$SESSION" -F '#{pane_current_command}' 2>/dev/null | head -n 1)
+case "$fg" in
+  ''|bash|sh|zsh|fish|dash|shell) log "the agent is not running in '$SESSION' (foreground: ${fg:-nothing}) - $kind wake-up not delivered"; exit 0 ;;
+esac
+if hl_as_operator tmux send-keys -t "$SESSION" -l -- "$line" && hl_as_operator tmux send-keys -t "$SESSION" Enter; then
+  log "delivered: $kind"
+else
+  log "tmux send-keys failed - $kind wake-up not delivered"
+fi
+exit 0

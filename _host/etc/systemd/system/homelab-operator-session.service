@@ -1,0 +1,11 @@
+[Unit]
+Description=Keep the AI operator's terminal session alive
+Documentation=file://@@REPO@@/docs/operator-charter.md
+Wants=network-online.target
+After=network-online.target
+OnFailure=homelab-failure@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/homelab-operator-session
+ExecStartPost=-/usr/local/sbin/homelab-notify --resolve unit-failed-%n default "%n OK again" "The latest run of %n succeeded."

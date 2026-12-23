@@ -1,0 +1,87 @@
+# homelab.conf - every site-specific value, in one file.
+#
+# Install it as /etc/homelab/homelab.conf, owned by root, group = the operator's
+# group, mode 0640 (it holds the notifier endpoint):
+#
+#   sudo install -D -m 0640 -g "$(id -gn)" homelab.conf.example /etc/homelab/homelab.conf
+#
+# KEY=value, one per line. The file is parsed, never executed, and it is also the
+# env file the compose wrapper hands to Docker (`homelab compose <stack> ...`).
+# Every value below is invented. `homelab doctor` checks what you wrote.
+
+# ---- this server -------------------------------------------------------------
+# Short name used in alert titles ("homelab-backup.service failed on <name>").
+HOMELAB_NAME=homelab
+# The unix account that owns this checkout and the stacks' data. Required.
+HOMELAB_OPERATOR=alex
+# Where this repository is checked out. Required.
+HOMELAB_REPO=/srv/homelab
+# Where the backup archives are written (root only, mode 700).
+HOMELAB_BACKUP_DIR=/var/backups/homelab
+# tz database name. Containers use it; host timers follow the system time zone.
+HOMELAB_TZ=Europe/Berlin
+# The stacks (top-level directories with a docker-compose.yml) that must be
+# running. Leave one out and nothing checks, probes or backs it up.
+# Optional stacks: homeassistant.
+HOMELAB_STACKS="adguard caddy vaultwarden couchdb uptime-kuma watchtower"
+
+# ---- names and addresses -----------------------------------------------------
+# The one DNS name the TLS front door (Caddy) answers to, one port per app.
+HOMELAB_DOMAIN=homelab.example-tailnet.ts.net
+# Where its certificate comes from:
+#   tailscale  `tailscale cert`, renewed weekly by homelab-cert-renew.timer
+#   files      you put <domain>.crt and <domain>.key in HOMELAB_CERT_DIR yourself
+#   internal   Caddy's own local CA (no tailnet, no public name needed)
+HOMELAB_TLS=tailscale
+HOMELAB_CERT_DIR=/etc/homelab/certs
+# This server on the home network, and the network itself.
+HOMELAB_LAN_IP=192.0.2.10
+HOMELAB_LAN_SUBNET=192.0.2.0/24
+# The interface on the home network. Empty = the one the default route uses.
+HOMELAB_LAN_IFACE=
+# The second resolver your DHCP server hands out, normally the router, which
+# asks this server first and a public resolver only when it is silent
+# (docs/design-decisions.md, "Two resolvers"). Empty = this server is the only one.
+HOMELAB_DNS_FALLBACK=192.0.2.1
+
+# ---- optional: remote access through a tailnet -------------------------------
+# off: nothing here needs Tailscale; use HOMELAB_TLS=internal or files.
+HOMELAB_TAILNET=on
+HOMELAB_TAILNET_IP=100.64.0.10
+
+# ---- Docker networking -------------------------------------------------------
+# The Docker network Caddy shares with the apps that have no host port.
+HOMELAB_PROXY_SUBNET=172.30.0.0/24
+# on: homelab-docker-guard keeps Docker-published ports closed to everything
+# except the LAN, the tailnet and other containers (Docker bypasses host
+# firewalls for published ports). off: you handle that yourself.
+HOMELAB_DOCKER_GUARD=on
+
+# ---- optional: alerts --------------------------------------------------------
+#   ntfy     HOMELAB_NOTIFY_URL is the full topic URL, on ntfy.sh or your own server
+#   webhook  HOMELAB_NOTIFY_URL receives a JSON POST: {"title","message","priority",
+#            "key","host","resolved"}
+#   off      alerts are written to the journal only
+HOMELAB_NOTIFY=ntfy
+HOMELAB_NOTIFY_URL=https://ntfy.example.com/homelab-alerts-example
+
+# ---- optional: dead-man switch -----------------------------------------------
+# A ping URL at an outside service (healthchecks.io or compatible) that alerts
+# you when the pings stop. Empty = off.
+HOMELAB_HEARTBEAT_URL=https://hc.example.com/ping/00000000-0000-4000-8000-000000000000
+
+# ---- optional: copies that leave this server ---------------------------------
+# rsync destinations, space separated. Each one gets every set except the
+# excluded ones, whenever it is reachable. Empty = no push (see
+# docs/backups-and-restore.md for a pull instead).
+HOMELAB_MIRRORS="alex@desktop.example.com:/srv/backups/homelab"
+# Sets that hold plaintext secrets stay here.
+HOMELAB_MIRROR_EXCLUDE="secrets"
+# The health check alerts when no copy left this server for this many hours.
+HOMELAB_MIRROR_MAX_H=36
+
+# ---- optional: an AI operator on call ----------------------------------------
+# on: an agent session in tmux, started with HOMELAB_AGENT_CMD as the operator
+# account, is woken by alerts and once a day (docs/operator-charter.md).
+HOMELAB_AGENT=off
+HOMELAB_AGENT_CMD=

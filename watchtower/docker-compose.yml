@@ -1,0 +1,43 @@
+# Watchtower: the only automatic updater on this server.
+# nickfedor/watchtower is the maintained fork of the archived containrrr image.
+#
+# The update policy of a container is its labels (docs/design-decisions.md,
+# "Updates"):
+#   automatic     watchtower.enable=true                      applied at 05:30 once the new
+#                                                             image is more than 3 days old
+#   notice only   watchtower.enable=true + monitor-only=true  a notice, never applied
+#   pinned        watchtower.enable=false                     never checked
+#
+# This container updates itself like the others.
+services:
+  watchtower:
+    image: nickfedor/watchtower:latest
+    container_name: watchtower
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    env_file:
+      # Optional. WATCHTOWER_NOTIFICATION_URL for its own update notices
+      # (see .env.example). Mode 600, never committed.
+      - path: .env
+        required: false
+    environment:
+      TZ: ${HOMELAB_TZ:?run this through 'homelab compose' so /etc/homelab/homelab.conf is read}   # the schedule below is local time
+      WATCHTOWER_LABEL_ENABLE: "true"          # only containers labelled enable=true
+      WATCHTOWER_SCHEDULE: "0 30 5 * * *"      # daily 05:30, after the 05:00 homelab-backup run
+      WATCHTOWER_COOLDOWN_DELAY: "3d"          # an image must be more than 3 days old before it is applied
+      WATCHTOWER_ROLLING_RESTART: "true"       # one container at a time, waits (at most 5 min) for healthy
+      # A rolling restart refuses to start when any watched container has a
+      # depends_on. Ignoring compose depends_on only means that updating a
+      # dependency does not also restart the app, which reconnects on its own.
+      WATCHTOWER_USE_COMPOSE_DEPENDS_ON: "false"
+      WATCHTOWER_CLEANUP: "true"               # remove the replaced image after an update
+      WATCHTOWER_TIMEOUT: "60s"                # stop timeout for stateful apps (default 30s)
+      WATCHTOWER_NOTIFICATIONS_HOSTNAME: ${HOMELAB_NAME:-homelab}
+      # To keep one container out whatever its label says (for example one whose
+      # restart has a cost you want to pay at a chosen hour):
+      # WATCHTOWER_DISABLE_CONTAINERS: "name-of-container"
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+    security_opt:
+      - no-new-privileges:true

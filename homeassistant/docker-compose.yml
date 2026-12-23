@@ -1,0 +1,42 @@
+# Home Assistant: optional. Add "homeassistant" to HOMELAB_STACKS to have it
+# checked, probed and backed up; leave it out and nothing here is used.
+#
+# Reached as https://<HOMELAB_DOMAIN>:8443 through Caddy. Home Assistant must
+# trust the proxy network for that: Settings > System > Network, trusted proxy =
+# HOMELAB_PROXY_SUBNET (on older releases: an http: block in configuration.yaml).
+#
+# Update policy: automatic (:stable). Watchtower applies a new stable image at
+# 05:30, after the 05:00 backup, once it is more than 3 days old. Home Assistant
+# ships breaking changes monthly: when something stops working, read that
+# release's notes first.
+#
+# No no-new-privileges here on purpose (host network, device integrations).
+services:
+  homeassistant:
+    container_name: homeassistant
+    image: ghcr.io/home-assistant/home-assistant:stable
+    volumes:
+      - ./config:/config
+      - /etc/localtime:/etc/localtime:ro
+      # Bluetooth integrations talk to BlueZ over D-Bus. Uncomment both parts
+      # when the server has an adapter you want Home Assistant to use.
+      # - /run/dbus:/run/dbus:ro
+    # cap_add:
+    #   - NET_ADMIN
+    #   - NET_RAW
+    environment:
+      - TZ=${HOMELAB_TZ:?run this through 'homelab compose' so /etc/homelab/homelab.conf is read}
+    restart: unless-stopped
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+    network_mode: host
+    stop_grace_period: 2m     # let the recorder database close cleanly
+    ulimits:
+      core: 0                 # no core dumps in config/
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8123/manifest.json"]
+      interval: 5m
+      timeout: 10s
+      retries: 3
+      start_period: 3m
+      start_interval: 10s

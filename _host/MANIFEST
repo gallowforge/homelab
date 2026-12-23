@@ -1,0 +1,72 @@
+# _host/MANIFEST - every host file this repository owns.
+#
+#   <path under _host/ = path on the server>  <mode> <owner> <group> <after change> [part]
+#
+#   after change   daemon-reload | tmpfiles | -
+#                  anything else is printed by `install.sh --apply` as a follow-up
+#                  for a person to run (underscores are shown as spaces); the
+#                  installer never restarts a service by itself
+#   part           an optional part. While it is switched off in
+#                  /etc/homelab/homelab.conf the entry is skipped:
+#                    cert       HOMELAB_TLS=tailscale
+#                    guard      HOMELAB_DOCKER_GUARD=on
+#                    heartbeat  HOMELAB_HEARTBEAT_URL is set
+#                    mirror     HOMELAB_MIRRORS is set
+#                    agent      HOMELAB_AGENT=on
+#
+#   ignore <path on the server>   a file in a scanned place that is not ours
+#
+# The installer also reports homelab files that exist on the server but are not
+# listed here (UNTRACKED), so this file cannot fall behind unnoticed.
+
+# ---- the library and the settings-driven scripts -----------------------------
+usr/local/lib/homelab/common.sh                  0644 root root -
+usr/local/lib/homelab/checks/10-backups.sh       0644 root root -
+usr/local/lib/homelab/checks/20-containers.sh    0644 root root -
+usr/local/lib/homelab/checks/30-host.sh          0644 root root -
+usr/local/lib/homelab/checks/40-systemd.sh       0644 root root -
+usr/local/lib/homelab/checks/50-network.sh       0644 root root -
+usr/local/lib/homelab/checks/60-apps.sh          0644 root root -
+usr/local/lib/homelab/checks/70-guards.sh        0644 root root -
+usr/local/sbin/homelab                           0755 root root -
+usr/local/sbin/homelab-backup                    0755 root root -
+usr/local/sbin/homelab-restore-drill             0755 root root -
+usr/local/sbin/homelab-health                    0755 root root -
+usr/local/sbin/homelab-notify                    0755 root root -
+usr/local/sbin/homelab-failure-notify            0755 root root -
+usr/local/sbin/homelab-netprobe                  0755 root root -
+usr/local/sbin/homelab-heartbeat                 0755 root root -
+usr/local/sbin/homelab-backup-push               0755 root root -
+usr/local/sbin/homelab-cert-renew                0755 root root -
+usr/local/sbin/homelab-docker-guard              0755 root root -
+usr/local/sbin/homelab-operator-wake             0755 root root -
+usr/local/sbin/homelab-operator-session          0755 root root -
+
+# ---- configuration -----------------------------------------------------------
+etc/homelab/backups.conf                         0644 root root -
+etc/homelab/reminders.conf                       0644 root root -
+etc/tmpfiles.d/homelab.conf                      0644 root root tmpfiles
+
+# ---- units: always installed -------------------------------------------------
+etc/systemd/system/homelab-backup.service        0644 root root daemon-reload
+etc/systemd/system/homelab-backup.timer          0644 root root daemon-reload
+etc/systemd/system/homelab-restore-drill.service 0644 root root daemon-reload
+etc/systemd/system/homelab-restore-drill.timer   0644 root root daemon-reload
+etc/systemd/system/homelab-health.service        0644 root root daemon-reload
+etc/systemd/system/homelab-health.timer          0644 root root daemon-reload
+etc/systemd/system/homelab-netprobe.service      0644 root root daemon-reload
+etc/systemd/system/homelab-netprobe.timer        0644 root root daemon-reload
+etc/systemd/system/homelab-failure@.service      0644 root root daemon-reload
+
+# ---- units: optional parts ---------------------------------------------------
+etc/systemd/system/homelab-heartbeat.service     0644 root root daemon-reload heartbeat
+etc/systemd/system/homelab-heartbeat.timer       0644 root root daemon-reload heartbeat
+etc/systemd/system/homelab-backup-push.service   0644 root root daemon-reload mirror
+etc/systemd/system/homelab-backup-push.timer     0644 root root daemon-reload mirror
+etc/systemd/system/homelab-cert-renew.service    0644 root root daemon-reload cert
+etc/systemd/system/homelab-cert-renew.timer      0644 root root daemon-reload cert
+etc/systemd/system/homelab-docker-guard.service  0644 root root daemon-reload guard
+etc/systemd/system/homelab-operator-session.service 0644 root root daemon-reload agent
+etc/systemd/system/homelab-operator-session.timer   0644 root root daemon-reload agent
+etc/systemd/system/homelab-operator-tick.service 0644 root root daemon-reload agent
+etc/systemd/system/homelab-operator-tick.timer   0644 root root daemon-reload agent

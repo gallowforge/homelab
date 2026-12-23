@@ -1,0 +1,14 @@
+[Unit]
+Description=Restore drill: unpack the newest archive of every backup set into RAM and check it against live
+Documentation=file://@@REPO@@/docs/backups-and-restore.md
+After=homelab-backup.service docker.service
+# One alert that quotes the FAIL line when a set does not restore.
+OnFailure=homelab-failure@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/homelab-restore-drill
+ExecStartPost=-/usr/local/sbin/homelab-notify --resolve unit-failed-%n default "%n OK again" "The latest run of %n succeeded."
+TimeoutStartSec=20min
+Nice=10
+IOSchedulingClass=idle

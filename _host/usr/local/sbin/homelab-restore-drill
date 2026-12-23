@@ -1,0 +1,227 @@
+#!/bin/bash
+# homelab-restore-drill - a backup only counts once it has been restored.
+#
+# Restores the NEWEST archive of every backup set into RAM (/dev/shm, so the
+# disk takes no writes) and proves the copy is usable, not just that a file
+# exists. What is checked follows from the set's entry in backups.conf, so a
+# set you add is drilled without touching this script:
+#
+#   sqlite  PRAGMA integrity_check = ok; the `count` table still has its rows
+#           (shown next to the live count); every `identical` file equals the
+#           live file byte for byte
+#   dir     the archive extracts; every `require` member is there, no `forbid`
+#           member is; every `expect` member has its matching line
+#   link    the newest linked backup opens as a tar and lists its members
+#   files   the git bundle clones and its HEAD is the live HEAD or an ancestor
+#           of it; every restored file equals the live file byte for byte, is
+#           `volatile`, or was written after the archive (noted, not failed).
+#           Contents are compared, never printed.
+#
+#   homelab-restore-drill [set ...]     all sets, or only these
+#
+# Exit 0 when every set passes. Run weekly by homelab-restore-drill.timer; a
+# failing set fails the unit, and homelab-failure@ sends one alert quoting the
+# FAIL line. Everything restored is deleted at the end, also on Ctrl+C.
+set -uo pipefail
+set -f
+umask 077
+export LC_ALL=C
+
+# shellcheck source=_host/usr/local/lib/homelab/common.sh
+. "${HOMELAB_LIB:-/usr/local/lib/homelab}/common.sh"
+hl_load HOMELAB_OPERATOR HOMELAB_REPO
+hl_need_root
+
+CONF=${HOMELAB_BACKUP_CONF:-$HL_ETC/backups.conf}
+ENGINE=${HOMELAB_BACKUP_ENGINE:-/usr/local/sbin/homelab-backup}
+BASE=$(hl_path "$HOMELAB_BACKUP_DIR")
+RAM=${HOMELAB_DRILL_DIR:-/dev/shm}
+[ -d "$RAM" ] && [ -w "$RAM" ] || RAM=${TMPDIR:-/tmp}
+W=$(mktemp -d "$RAM/homelab-restore-drill.XXXXXX") || { echo "FAIL drill: cannot create a work directory in $RAM"; exit 2; }
+# shellcheck disable=SC2317,SC2329  # called by the trap
+cleanup() { [ -n "${W:-}" ] && [ -d "$W" ] && find "$W" -depth -delete 2>/dev/null; return 0; }
+trap cleanup EXIT INT TERM
+pass=0; failn=0
+START=$(date +%s)
+
+ini() { # ini <section> <key>: the joined values, placeholders filled in
+  local v
+  v=$(awk -v s="[$1]" -v k="$2" '
+    /^[[:space:]]*#/ {next}
+    /^[[:space:]]*\[/ {gsub(/[[:space:]]/,""); in_s = ($0 == s); next}
+    in_s { line=$0; sub(/^[[:space:]]+/,"",line); if (index(line, k) == 1) { rest=substr(line, length(k)+1); if (rest ~ /^[[:space:]]*=/) { sub(/^[[:space:]]*=[[:space:]]*/,"",rest); out = out (out==""?"":" ") rest } } }
+    END {print out}' "$CONF")
+  v=${v//\{repo\}/$HOMELAB_REPO}
+  v=${v//\{backup_dir\}/$HOMELAB_BACKUP_DIR}
+  v=${v//\{operator\}/$HOMELAB_OPERATOR}
+  v=${v//\{operator_home\}/$HOMELAB_OPERATOR_HOME}
+  printf '%s' "$v"
+}
+# ok <set> <archive> <what was proven>: the archive is named by its age, which
+# is what a reader of the log needs; a FAIL line names the file itself
+ok()  { echo "PASS $1 ($(age "$2") old): $3"; pass=$((pass + 1)); }
+age() { # age <file>: 3h, or 2d once it is older than two days
+  local h=$(( ($(date +%s) - $(stat -c %Y "$1" 2>/dev/null || echo 0)) / 3600 ))
+  if [ "$h" -ge 48 ]; then echo "$((h / 24))d"; else echo "${h}h"; fi
+}
+files() { if [ "$1" = 1 ]; then echo "1 file"; else echo "$1 files"; fi; }
+bad() { echo "FAIL $1: $2"; failn=$((failn + 1)); }
+newest() { find "$1" -maxdepth 1 -type f -name "$2" -printf '%T@ %p\n' 2>/dev/null | sort -n | tail -n 1 | cut -d' ' -f2-; }
+
+# members_ok <set> <listing>: require / forbid again, on what was actually restored
+members_ok() {
+  local set=$1 listing=$2 re
+  for re in $(ini "$set" require); do
+    grep -qE -- "$re" <<< "$listing" || { WHY="no member matching '$re'"; return 1; }
+  done
+  for re in $(ini "$set" forbid); do
+    if grep -qE -- "$re" <<< "$listing"; then WHY="contains a forbidden member matching '$re'"; return 1; fi
+  done
+  return 0
+}
+
+# identical_ok <set> <restored dir>: each `identical` live file equals the member
+# of the same name in the archive root
+identical_ok() {
+  local set=$1 d=$2 f b
+  IDENT=""
+  for f in $(ini "$set" identical); do
+    b=$(basename "$f")
+    if [ -s "$d/$b" ] && cmp -s "$d/$b" "$(hl_path "$f")"; then
+      IDENT+=", $b identical to live"
+    else
+      WHY="$b is missing from the archive or differs from the live file"; return 1
+    fi
+  done
+  return 0
+}
+
+# expect_ok <set> <restored dir>: <member>:<regex> pairs
+expect_ok() {
+  local set=$1 d=$2 e m re
+  EXPECT=""
+  for e in $(ini "$set" expect); do
+    m=${e%%:*}; re=${e#*:}
+    if [ -f "$d/$m" ] && grep -qE -- "$re" "$d/$m"; then
+      EXPECT+=", $(basename "$m") has the expected content"
+    else
+      WHY="$m is missing or has no line matching '$re'"; return 1
+    fi
+  done
+  return 0
+}
+
+drill_sqlite() {
+  local set=$1 d=$2 a db dbf table ic rows live note=""
+  a=$(newest "$BASE/$set" "${set}_[0-9]*.tar.gz")
+  [ -n "$a" ] || { bad "$set" "no archive in ${BASE#"$HL_ROOT"}/$set"; return; }
+  tar -xzf "$a" -C "$d" 2>/dev/null || { bad "$set" "$(basename "$a") does not extract"; return; }
+  members_ok "$set" "$(tar -tzf "$a" 2>/dev/null)" || { bad "$set" "$(basename "$a"): $WHY"; return; }
+  db=$(ini "$set" db); dbf="$d/$(basename "$db")"; table=$(ini "$set" count)
+  [ -s "$dbf" ] || { bad "$set" "no database in $(basename "$a")"; return; }
+  ic=$(sqlite3 "$dbf" "PRAGMA integrity_check;" 2>&1 | head -n 3 | tr '\n' ' ')
+  [ "${ic% }" = ok ] || { bad "$set" "$(basename "$a"): integrity_check says '${ic% }'"; return; }
+  if [ -n "$table" ]; then
+    rows=$(sqlite3 "$dbf" "SELECT count(*) FROM \"$table\";" 2>/dev/null)
+    live=$(sqlite3 "file:$(hl_path "$db")?mode=ro" "SELECT count(*) FROM \"$table\";" 2>/dev/null)
+    case "$rows" in ''|*[!0-9]*) bad "$set" "$(basename "$a"): table $table cannot be counted in the restored copy"; return ;; esac
+    # The live table may have grown since the archive was written; it must not
+    # have rows while the copy has none.
+    if [ "$rows" -eq 0 ] && [ "${live:-0}" -gt 0 ] 2>/dev/null; then
+      bad "$set" "$(basename "$a"): $table=0 in the restored copy, live has $live"; return
+    fi
+    note=", $table=$rows (live now ${live:-?})"
+  fi
+  identical_ok "$set" "$d" || { bad "$set" "$(basename "$a"): $WHY"; return; }
+  ok "$set" "$a" "integrity_check ok$note$IDENT"
+}
+
+drill_dir() {
+  local set=$1 d=$2 a n
+  a=$(newest "$BASE/$set" "${set}_[0-9]*.tar.gz")
+  [ -n "$a" ] || { bad "$set" "no archive in ${BASE#"$HL_ROOT"}/$set"; return; }
+  tar -xzf "$a" -C "$d" 2>/dev/null || { bad "$set" "$(basename "$a") does not extract"; return; }
+  members_ok "$set" "$(tar -tzf "$a" 2>/dev/null)" || { bad "$set" "$(basename "$a"): $WHY"; return; }
+  expect_ok "$set" "$d" || { bad "$set" "$(basename "$a"): $WHY"; return; }
+  n=$(find "$d" -type f | wc -l)
+  [ "$n" -gt 0 ] || { bad "$set" "$(basename "$a") restored no files"; return; }
+  ok "$set" "$a" "$(files "$n") restored, required members present$EXPECT"
+}
+
+drill_link() {
+  local set=$1 a listing
+  a=$(newest "$BASE/$set" "$(ini "$set" pattern)")
+  [ -n "$a" ] || { bad "$set" "no linked backup in ${BASE#"$HL_ROOT"}/$set"; return; }
+  listing=$(tar -tf "$a" 2>/dev/null) || { bad "$set" "$(basename "$a") does not open as a tar"; return; }
+  members_ok "$set" "$listing" || { bad "$set" "$(basename "$a"): $WHY"; return; }
+  ok "$set" "$a" "$(basename "$a") opens, $(grep -c . <<< "$listing") members, link count $(stat -c %h "$a"), mode $(stat -c %a "$a")"
+}
+
+drill_files() {
+  local set=$1 d=$2 a listing repo head_b head_l behind n=0 diff=0 later=0 vol=0 f re is_vol note=""
+  a=$(newest "$BASE/$set" "${set}_[0-9]*.tar.gz")
+  [ -n "$a" ] || { bad "$set" "no archive in ${BASE#"$HL_ROOT"}/$set"; return; }
+  tar -xzf "$a" -C "$d" 2>/dev/null || { bad "$set" "$(basename "$a") does not extract"; return; }
+  listing=$(tar -tzf "$a" 2>/dev/null)
+  members_ok "$set" "$listing" || { bad "$set" "$(basename "$a"): $WHY"; return; }
+  case " $(ini "$set" generate) " in *" git-bundle "*)
+    repo=$(hl_path "$(ini "$set" repo)"); [ "$repo" != "$HL_ROOT" ] || repo=$(hl_path "$HOMELAB_REPO")
+    git clone -q "$d/generated/repo.bundle" "$d/.clone" 2>/dev/null || { bad "$set" "$(basename "$a"): the git bundle does not clone"; return; }
+    head_b=$(git -C "$d/.clone" rev-parse HEAD 2>/dev/null)
+    head_l=$(hl_as_operator git -C "$repo" rev-parse HEAD 2>/dev/null)
+    # Commits made after the backup ran are not in the bundle: its HEAD must be
+    # the live HEAD or one of its ancestors.
+    if [ -z "$head_b" ] || ! hl_as_operator git -C "$repo" merge-base --is-ancestor "$head_b" "$head_l" 2>/dev/null; then
+      bad "$set" "$(basename "$a"): bundle HEAD ${head_b:0:7} is not the live HEAD ${head_l:0:7} or an ancestor of it"; return
+    fi
+    behind=$(hl_as_operator git -C "$repo" rev-list --count "$head_b..$head_l" 2>/dev/null)
+    note=", git bundle clones at ${head_b:0:7} ($(git -C "$d/.clone" ls-files | wc -l) files, ${behind:-0} commits behind live)"
+    ;;
+  esac
+  while IFS= read -r f; do
+    case "$f" in generated/*|*/) continue ;; esac
+    [ -f "$d/$f" ] || continue
+    n=$((n + 1))
+    cmp -s "$d/$f" "$(hl_path "/$f")" && continue
+    is_vol=0
+    for re in $(ini "$set" volatile); do
+      if grep -qE -- "$re" <<< "/$f"; then is_vol=1; fi
+    done
+    if [ "$is_vol" = 1 ]; then vol=$((vol + 1)); continue; fi
+    # a live file written after the archive cannot be compared with it
+    if [ "$(hl_path "/$f")" -nt "$a" ]; then later=$((later + 1)); continue; fi
+    diff=$((diff + 1))
+  done <<< "$listing"
+  if [ "$n" -eq 0 ]; then bad "$set" "$(basename "$a") restored no files"; return; fi
+  if [ "$diff" -gt 0 ]; then
+    bad "$set" "$(basename "$a"): $diff of $n files differ from live and were not changed after the backup (a bad copy)"; return
+  fi
+  [ "$later" -gt 0 ] && note+=", $later changed after the backup ran"
+  [ "$vol" -gt 0 ] && note+=", $vol volatile"
+  ok "$set" "$a" "$(files "$n") identical to live$note"
+}
+
+mapfile -t sets < <("$ENGINE" --list-sets | cut -f1)
+[ "${#sets[@]}" -gt 0 ] || { echo "FAIL drill: $ENGINE --list-sets returned no sets"; exit 2; }
+if [ $# -gt 0 ]; then
+  for s in "$@"; do
+    case " ${sets[*]} " in *" $s "*) ;; *) echo "FAIL drill: unknown set '$s' (known: ${sets[*]})"; exit 2 ;; esac
+  done
+  sets=("$@")
+fi
+
+for set in "${sets[@]}"; do
+  d="$W/$set"; mkdir -m 700 "$d" || { bad "$set" "cannot create $d"; continue; }
+  WHY=""; IDENT=""; EXPECT=""
+  case "$(ini "$set" type)" in
+    sqlite) drill_sqlite "$set" "$d" ;;
+    dir)    drill_dir "$set" "$d" ;;
+    link)   drill_link "$set" ;;
+    files)  drill_files "$set" "$d" ;;
+    *)      bad "$set" "unknown type '$(ini "$set" type)'" ;;
+  esac
+  find "$d" -depth -delete 2>/dev/null
+done
+
+echo "restore drill: $pass passed, $failn failed in $(( $(date +%s) - START ))s (restored copies deleted)"
+[ "$failn" -eq 0 ]

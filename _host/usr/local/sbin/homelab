@@ -1,0 +1,117 @@
+#!/bin/bash
+# homelab - the operator's front end.
+#
+#   homelab doctor                   check the settings file and what this server has
+#   homelab compose <stack> <args>   docker compose for one stack, with the site
+#                                    settings as its environment
+#                                      homelab compose vaultwarden up -d
+#                                      homelab compose caddy logs --tail 50
+#   homelab up                       `up -d` for every stack in HOMELAB_STACKS,
+#                                    the resolver first and the prober last
+#   homelab maintenance on|off       planned work: the heartbeat ignores the prober
+#                                    and the operator is not woken while it is on
+#   homelab settings                 print the settings in force (secrets hidden)
+#
+# Everything site-specific comes from /etc/homelab/homelab.conf.
+set -uo pipefail
+# shellcheck source=_host/usr/local/lib/homelab/common.sh
+. "${HOMELAB_LIB:-/usr/local/lib/homelab}/common.sh"
+
+compose() { # compose <stack> <args...>
+  local stack=$1 dir; shift
+  dir=$(hl_path "$HOMELAB_REPO")/$stack
+  [ -f "$dir/docker-compose.yml" ] || hl_die "there is no stack '$stack' ($HOMELAB_REPO/$stack/docker-compose.yml)."
+  # The settings file is the env file compose interpolates from; the derived
+  # values (HOMELAB_FRONT_IP, HOMELAB_TLS_DIRECTIVE) and every default are
+  # already exported by hl_load. A stack's own .env holds only that app's
+  # secrets and is read by its env_file: line, not here.
+  docker compose --env-file "$HL_CONF" --project-directory "$dir" "$@"
+}
+
+doctor() {
+  local bad=0 warn=0 k v c need proc
+  ok()   { printf 'ok    %s\n' "$*"; }
+  warn() { printf 'WARN  %s\n' "$*"; warn=$((warn + 1)); }
+  err()  { printf 'ERROR %s\n' "$*"; bad=$((bad + 1)); }
+  for k in $(hl_unknown_keys); do warn "$k is in $HL_CONF_NAME but nothing reads it (a typo?)"; done
+  for c in docker git tar sqlite3 curl jq flock; do
+    command -v "$c" >/dev/null 2>&1 && continue
+    err "the command '$c' is not installed"
+  done
+  docker compose version >/dev/null 2>&1 || err "the Docker Compose plugin is not installed (docker compose version)"
+  getent passwd "$HOMELAB_OPERATOR" >/dev/null 2>&1 || err "the operator account '$HOMELAB_OPERATOR' does not exist"
+  [ -d "$(hl_path "$HOMELAB_REPO")/_host" ] || err "HOMELAB_REPO=$HOMELAB_REPO is not a checkout of this repository"
+  for k in $HOMELAB_STACKS; do
+    [ -f "$(hl_path "$HOMELAB_REPO")/$k/docker-compose.yml" ] || err "stack '$k' is in HOMELAB_STACKS but has no docker-compose.yml"
+  done
+  need=""
+  hl_has_stack caddy && need+=" HOMELAB_DOMAIN"
+  hl_has_stack adguard && need+=" HOMELAB_LAN_IP"
+  [ "$HOMELAB_DOCKER_GUARD" = on ] && need+=" HOMELAB_LAN_SUBNET"
+  [ "$HOMELAB_TAILNET" = on ] && need+=" HOMELAB_TAILNET_IP"
+  [ "$HOMELAB_NOTIFY" != off ] && need+=" HOMELAB_NOTIFY_URL"
+  [ "$HOMELAB_AGENT" = on ] && need+=" HOMELAB_AGENT_CMD"
+  for k in $need; do [ -n "${!k}" ] || err "$k is empty, and the settings above it need it"; done
+  [ "$HOMELAB_TLS" = tailscale ] && [ "$HOMELAB_TAILNET" != on ] && err "HOMELAB_TLS=tailscale needs HOMELAB_TAILNET=on"
+  [ "$HOMELAB_TAILNET" = on ] && ! command -v tailscale >/dev/null 2>&1 && err "HOMELAB_TAILNET=on but the tailscale command is not installed"
+  [ "$HOMELAB_AGENT" = on ] && ! command -v tmux >/dev/null 2>&1 && err "HOMELAB_AGENT=on but tmux is not installed"
+  hl_has_stack adguard && ! command -v dig >/dev/null 2>&1 && warn "dig is not installed: the health check cannot test the resolvers"
+  [ "$HOMELAB_NOTIFY" = off ] && warn "HOMELAB_NOTIFY=off: alerts reach the journal only"
+  [ -z "$HOMELAB_HEARTBEAT_URL" ] && warn "HOMELAB_HEARTBEAT_URL is empty: nothing outside notices if this server dies"
+  [ -z "$HOMELAB_MIRRORS" ] && warn "HOMELAB_MIRRORS is empty: no copy of the backups leaves this server by itself"
+  v=$(stat -c %a "$HL_CONF" 2>/dev/null)
+  case "$v" in 600|640|400|440) ;; *) err "$HL_CONF_NAME is mode $v; it holds the notifier endpoint: chmod 640" ;; esac
+  proc=${HOMELAB_PROC:-/proc}
+  printf 'host  %s, %s, %s CPU threads, %s GB memory\n' "$(uname -m)" \
+    "$(sed -n 's/^PRETTY_NAME="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$HL_ROOT/etc/os-release" 2>/dev/null | head -n 1)" \
+    "$(grep -c '^processor' "$proc/cpuinfo" 2>/dev/null)" \
+    "$(awk '/^MemTotal:/ {printf "%.0f", $2 / 1048576}' "$proc/meminfo" 2>/dev/null)"
+  printf 'stack %s\n' "$HOMELAB_STACKS"
+  printf 'parts tls: %s | tailnet: %s | notify: %s | heartbeat: %s | mirrors: %s | guard: %s | agent: %s\n' \
+    "$HOMELAB_TLS" "$HOMELAB_TAILNET" "$HOMELAB_NOTIFY" \
+    "$([ -n "$HOMELAB_HEARTBEAT_URL" ] && echo on || echo off)" "$([ -n "$HOMELAB_MIRRORS" ] && echo on || echo off)" \
+    "$HOMELAB_DOCKER_GUARD" "$HOMELAB_AGENT"
+  if [ "$bad" -gt 0 ]; then echo "RESULT: $bad error(s), $warn warning(s)"; return 1; fi
+  echo "RESULT: settings OK, $warn warning(s)"
+}
+
+cmd=${1:-}; [ $# -gt 0 ] && shift
+case "$cmd" in
+  doctor)
+    # shellcheck disable=SC2119  # doctor reports every problem itself
+    hl_load
+    doctor ;;
+  compose)
+    hl_load HOMELAB_REPO
+    [ $# -ge 2 ] || hl_die "usage: homelab compose <stack> <docker compose arguments>"
+    compose "$@" ;;
+  up)
+    hl_load HOMELAB_REPO
+    first=""; last=""; mid=""
+    for s in $HOMELAB_STACKS; do
+      case "$s" in adguard) first=$s ;; uptime-kuma) last=$s ;; *) mid+=" $s" ;; esac
+    done
+    for s in $first $mid $last; do
+      echo "== $s"; compose "$s" up -d || exit 1
+    done ;;
+  maintenance)
+    # shellcheck disable=SC2119
+    hl_load
+    hl_need_root
+    case "${1:-}" in
+      on)  mkdir -p "$HL_RUN" && : > "$HL_MAINT_FLAG" && echo "maintenance ON (the flag is removed at the next boot)" ;;
+      off) rm -f -- "${HL_MAINT_FLAG:?}"; echo "maintenance off" ;;
+      *) hl_die "usage: homelab maintenance on|off" ;;
+    esac ;;
+  settings)
+    # shellcheck disable=SC2119
+    hl_load
+    while IFS=';' read -r name _def _re _what; do
+      [ -n "$name" ] || continue
+      v=${!name}
+      case "$name" in *_URL) [ -n "$v" ] && v="(set, hidden)" ;; esac
+      printf '%-24s %s\n' "$name" "$v"
+    done <<< "$HL_SETTINGS" ;;
+  ''|-h|--help|help) sed -n '2,16p' "$0" ;;
+  *) hl_die "unknown command '$cmd' (homelab --help)" ;;
+esac

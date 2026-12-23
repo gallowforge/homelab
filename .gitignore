@@ -1,0 +1,41 @@
+# Whitelist: everything is ignored unless it is listed below.
+#
+# The stacks keep their data next to their compose file (vaultwarden/data,
+# couchdb/couchdb-data, adguard/conf ...), so a deny-list would be one new
+# folder away from committing a database. Never tracked: .env files, databases,
+# data and state directories, keys, AdGuardHome.yaml (admin password hash),
+# Home Assistant's secrets.yaml and .storage. The pre-commit hook
+# (_host/git-hooks/pre-commit) is the second line of defence.
+#
+# A new stack needs no change here: <stack>/docker-compose.yml and
+# <stack>/.env.example are already allowed.
+/*
+!/.gitignore
+!/.editorconfig
+!/.gitleaks.toml
+!/README.md
+!/LICENSE
+!/SECURITY.md
+!/CHANGELOG.md
+!/Makefile
+!/homelab.conf.example
+!/*/
+/*/*
+!/docs/*.md
+!/docs/readme/
+!/scripts/*.sh
+!/*/docker-compose.yml
+!/*/.env.example
+!/caddy/Caddyfile
+!/homeassistant/config/
+/homeassistant/config/*
+!/homeassistant/config/configuration.yaml
+!/homeassistant/config/automations.yaml
+!/_host/**
+!/tests/**
+!/ci/**
+!/.github/workflows/
+/.github/workflows/*
+!/.github/workflows/*.yml
+node_modules/
+__pycache__/

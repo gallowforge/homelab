@@ -1,0 +1,40 @@
+# CouchDB: the database behind notes sync (Obsidian LiveSync).
+#
+# No host port. Clients use https://<HOMELAB_DOMAIN>:8450 through Caddy, so the
+# password never crosses the network in cleartext (CouchDB uses Basic auth on
+# every request).
+#
+# Update policy: automatic within CouchDB 3.5 (couchdb:3.5). Watchtower applies a
+# new 3.5.x image at 05:30, after the 05:00 backup, once it is more than 3 days
+# old. Sync pauses for a few seconds.
+services:
+  couchdb:
+    image: couchdb:3.5
+    container_name: couchdb
+    env_file:
+      - .env          # COUCHDB_USER and COUCHDB_PASSWORD (see .env.example)
+    environment:
+      - TZ=${HOMELAB_TZ:?run this through 'homelab compose' so /etc/homelab/homelab.conf is read}
+    volumes:
+      - ./couchdb-data:/opt/couchdb/data
+      - ./couchdb-etc:/opt/couchdb/etc/local.d
+    networks:
+      - proxy        # Caddy (:8450) and Uptime Kuma reach it as couchdb:5984
+    restart: unless-stopped
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+    healthcheck:
+      # With require_valid_user on, /_up answers 401 to an anonymous probe.
+      # 200 or 401 both prove CouchDB itself is answering.
+      test: ["CMD-SHELL", "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5984/_up | grep -qE '^(200|401)$$'"]
+      interval: 5m
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+      start_interval: 5s
+networks:
+  proxy:
+    external: true   # created by: sudo _host/install.sh --bootstrap

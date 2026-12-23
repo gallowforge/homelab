@@ -1,0 +1,11 @@
+[Unit]
+Description=Heartbeat every 5 minutes (set the outside check to a 10 min period plus 10 min grace)
+
+[Timer]
+OnBootSec=90s
+OnUnitActiveSec=5min
+AccuracySec=30s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

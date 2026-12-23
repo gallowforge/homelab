@@ -1,0 +1,17 @@
+[Unit]
+Description=Keep Docker-published ports closed to everything but the LAN and the tailnet
+Documentation=file://@@REPO@@/docs/design-decisions.md
+# After Docker: it creates the DOCKER-USER chain and never empties it. PartOf
+# re-applies the rules whenever Docker itself is restarted. Stopping this unit
+# leaves the rules in place on purpose (remove them with `homelab-docker-guard clear`).
+After=docker.service
+PartOf=docker.service
+OnFailure=homelab-failure@%n.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/homelab-docker-guard apply
+
+[Install]
+WantedBy=docker.service

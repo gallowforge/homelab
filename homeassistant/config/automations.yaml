@@ -1,0 +1,21 @@
+# One push a day while any listed battery sensor is below 25 percent.
+# List your own sensors; unavailable ones are skipped.
+- id: alert_battery_low
+  alias: Alert - device battery low
+  mode: single
+  triggers:
+    - trigger: time
+      at: "18:00:00"
+  conditions:
+    - condition: template
+      value_template: >-
+        {{ ['sensor.example_door_sensor_battery', 'sensor.example_motion_sensor_battery']
+           | select('has_value') | map('states') | map('int', 100) | min < 25 }}
+  actions:
+    - action: notify.mobile_app_example_phone
+      data:
+        title: Battery low
+        message: >-
+          {% for e in ['sensor.example_door_sensor_battery', 'sensor.example_motion_sensor_battery']
+             if has_value(e) and states(e) | int(100) < 25 %}{{ state_attr(e, 'friendly_name') or e }} {{ states(e) }}%{{ ', ' if not loop.last }}{% endfor %}
+          - replace the batteries.

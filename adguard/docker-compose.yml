@@ -1,0 +1,39 @@
+# AdGuard Home: the resolver for the whole home network. Any stop, restart or
+# recreate of this container is a DNS gap for every device that has no second
+# resolver, so do it at a quiet hour and never together with another restart
+# (docs/design-decisions.md, "Two resolvers").
+#
+# Update policy: automatic (adguard/adguardhome:latest). Watchtower applies a new
+# image at 05:30, after the verified 05:00 backup, once it is more than 3 days
+# old. Each applied update is a DNS gap of a few seconds.
+#
+# First start: the setup wizard listens on :3000. Choose port 3002 for the web
+# interface (the front door and the health check expect it) and port 53 for DNS.
+services:
+  adguard:
+    image: adguard/adguardhome:latest
+    container_name: adguard
+    restart: unless-stopped
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+    network_mode: "host"   # binds :53 (DNS) and :3002 (web interface) on the host
+    environment:
+      - TZ=${HOMELAB_TZ:?run this through 'homelab compose' so /etc/homelab/homelab.conf is read}
+    security_opt:
+      - no-new-privileges:true   # runs as root; the :53 bind still works
+    oom_score_adj: -500          # under memory pressure the kernel kills other things first
+    healthcheck:
+      # The web interface answering is a cheap liveness signal. DNS itself is
+      # probed by Uptime Kuma and by homelab-health (127.0.0.1:53).
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:3002/"]
+      interval: 5m
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+      start_interval: 5s
+    volumes:
+      - ./work:/opt/adguardhome/work
+      # conf/AdGuardHome.yaml is never in git (it holds the admin password
+      # hash). AdGuard can rewrite it while running: edit it only with the
+      # container stopped.
+      - ./conf:/opt/adguardhome/conf

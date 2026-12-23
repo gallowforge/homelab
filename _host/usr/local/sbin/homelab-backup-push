@@ -1,0 +1,80 @@
+#!/bin/bash
+# homelab-backup-push - a backup that lives on one disk is not a backup.
+#
+# Pushes the archives to every destination in HOMELAB_MIRRORS with rsync over
+# SSH, whenever that destination is reachable, and records that a copy left.
+#
+#   homelab-backup-push                 push to every reachable destination
+#   homelab-backup-push --stamp NAME    only record that NAME received a copy
+#                                       (for a machine that PULLS the archives:
+#                                       it ends its pull with this command)
+#
+#   - Sets in HOMELAB_MIRROR_EXCLUDE never travel (default: secrets), nor does
+#     the hand-made adhoc/ folder. The script refuses rather than sends.
+#   - No --delete: a destination keeps what it has; prune there, by age.
+#   - Directories arrive 700, files 600.
+#   - A destination that is switched off is not an error: laptops sleep. The
+#     health check alerts when NO copy left for HOMELAB_MIRROR_MAX_H hours.
+#   - Runs as root (the archives are root 0600) with the operator account's SSH
+#     key, config and known_hosts; a host key that changed stops the push.
+#
+# Run by homelab-backup-push.timer. Exit 1 when a reachable destination failed.
+set -uo pipefail
+umask 077
+export LC_ALL=C
+# shellcheck source=_host/usr/local/lib/homelab/common.sh
+. "${HOMELAB_LIB:-/usr/local/lib/homelab}/common.sh"
+hl_load HOMELAB_OPERATOR
+hl_need_root
+
+STAMPS=$HL_STATE/mirror
+stamp() { # stamp <name>
+  local n; n=$(printf '%s' "$1" | tr -c 'A-Za-z0-9._@-' '_')
+  mkdir -p "$STAMPS" && date +%s > "$STAMPS/$n"
+}
+if [ "${1:-}" = --stamp ]; then
+  [ -n "${2:-}" ] || hl_die "--stamp needs a name for the machine that received the copy"
+  stamp "$2"; echo "OK recorded a copy on '$2'"; exit 0
+fi
+if [ -z "$HOMELAB_MIRRORS" ]; then echo "HOMELAB_MIRRORS is empty: nothing to push"; exit 0; fi
+
+SRC=$(hl_path "$HOMELAB_BACKUP_DIR")
+[ -d "$SRC" ] || { echo "FAILED push: the backup directory $HOMELAB_BACKUP_DIR does not exist"; exit 1; }
+src=()
+for d in "$SRC"/*/; do
+  s=$(basename "$d")
+  case " $HOMELAB_MIRROR_EXCLUDE adhoc " in *" $s "*) continue ;; esac
+  src+=("${d%/}")
+done
+[ ${#src[@]} -gt 0 ] || { echo "nothing to push yet: no set that may travel has an archive"; exit 0; }
+for forbidden in $HOMELAB_MIRROR_EXCLUDE adhoc; do
+  case " ${src[*]} " in *"/$forbidden "*) echo "FAILED push: refusing, '$forbidden' would travel"; exit 1 ;; esac
+done
+
+ssh_opts=(-o BatchMode=yes -o ConnectTimeout=6 -o StrictHostKeyChecking=yes)
+if [ -n "$HOMELAB_OPERATOR_HOME" ] && [ -d "$HOMELAB_OPERATOR_HOME/.ssh" ]; then
+  for k in id_ed25519 id_ecdsa id_rsa; do
+    [ -r "$HOMELAB_OPERATOR_HOME/.ssh/$k" ] && { ssh_opts+=(-i "$HOMELAB_OPERATOR_HOME/.ssh/$k" -o IdentitiesOnly=yes); break; }
+  done
+  [ -r "$HOMELAB_OPERATOR_HOME/.ssh/config" ] && ssh_opts+=(-F "$HOMELAB_OPERATOR_HOME/.ssh/config")
+  ssh_opts+=(-o "UserKnownHostsFile=$HOMELAB_OPERATOR_HOME/.ssh/known_hosts")
+fi
+
+rc=0; pushed=0; away=0
+for dest in $HOMELAB_MIRRORS; do
+  case "$dest" in
+    *:/*|*:~*) host=${dest%%:*}; dir=${dest#*:} ;;
+    *) echo "FAILED push: '$dest' is not user@host:/path"; rc=1; continue ;;
+  esac
+  if ! ssh "${ssh_opts[@]}" "$host" true 2>/dev/null; then
+    echo "$host is not reachable: skipped"; away=$((away + 1)); continue
+  fi
+  if rsync -rt --chmod=D700,F600 --partial --timeout=120 -e "ssh ${ssh_opts[*]}" "${src[@]}" "$host:$dir/"; then
+    stamp "$host"; pushed=$((pushed + 1))
+    echo "OK pushed ${#src[@]} sets to $host"
+  else
+    echo "FAILED push: rsync to $host failed"; rc=1
+  fi
+done
+echo "push: $pushed destination(s) updated, $away away, held back: $HOMELAB_MIRROR_EXCLUDE adhoc"
+exit "$rc"

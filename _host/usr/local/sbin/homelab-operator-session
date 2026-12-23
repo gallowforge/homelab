@@ -1,0 +1,41 @@
+#!/bin/bash
+# homelab-operator-session - keep the operator's agent session alive.
+#
+# The AI operator is one long-lived agent session in a tmux session named
+# "homelab-operator", owned by the operator account and started in the
+# repository. It survives every closed terminal; attach from any login with
+#   tmux attach -t homelab-operator
+# This script is idempotent: it creates the session when it is missing and
+# starts the agent (HOMELAB_AGENT_CMD) only when no program is running there.
+# Run at boot and every 10 minutes by homelab-operator-session.timer.
+#
+# One command stops the operator for good (docs/operator-charter.md):
+#   sudo systemctl disable --now homelab-operator-session.timer homelab-operator-tick.timer
+#   tmux kill-session -t homelab-operator
+set -uo pipefail
+# shellcheck source=_host/usr/local/lib/homelab/common.sh
+. "${HOMELAB_LIB:-/usr/local/lib/homelab}/common.sh"
+hl_load HOMELAB_OPERATOR HOMELAB_REPO
+SESSION=homelab-operator
+
+[ "$HOMELAB_AGENT" = on ] || { echo "HOMELAB_AGENT is off: no session wanted"; exit 0; }
+[ -n "$HOMELAB_AGENT_CMD" ] || hl_die "HOMELAB_AGENT is on but HOMELAB_AGENT_CMD is empty in $HL_CONF_NAME."
+
+if ! hl_as_operator tmux has-session -t "$SESSION" 2>/dev/null; then
+  hl_as_operator tmux new-session -d -s "$SESSION" -c "$(hl_path "$HOMELAB_REPO")" \
+    || { echo "FAILED operator: could not create tmux session '$SESSION'"; exit 1; }
+  echo "created tmux session '$SESSION'"
+fi
+fg=$(hl_as_operator tmux list-panes -t "$SESSION" -F '#{pane_current_command}' 2>/dev/null | head -n 1)
+case "$fg" in
+  bash|sh|zsh|fish|dash|shell)
+    if hl_as_operator tmux send-keys -t "$SESSION" -l -- "$HOMELAB_AGENT_CMD" \
+       && hl_as_operator tmux send-keys -t "$SESSION" Enter; then
+      echo "started the agent in '$SESSION'"
+    else
+      echo "FAILED operator: could not start the agent in '$SESSION'"; exit 1
+    fi ;;
+  '') echo "FAILED operator: session '$SESSION' has no pane"; exit 1 ;;
+  *) : ;;   # already running: say nothing, this is the normal case on every tick
+esac
+exit 0

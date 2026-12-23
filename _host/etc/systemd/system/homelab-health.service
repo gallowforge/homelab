@@ -1,0 +1,13 @@
+[Unit]
+Description=Daily health check (backups, containers, storage, certificates, DNS, units, drift)
+Documentation=file://@@REPO@@/docs/monitoring-and-alerts.md
+After=docker.service
+OnFailure=homelab-failure@%n.service
+
+[Service]
+Type=oneshot
+# Exits 0 after reporting problems itself (one alert per category); a non-zero
+# exit means the checker itself broke, and that is what OnFailure reports.
+ExecStart=/usr/local/sbin/homelab-health
+ExecStartPost=-/usr/local/sbin/homelab-notify --resolve unit-failed-%n default "%n OK again" "The latest run of %n succeeded."
+TimeoutStartSec=10min

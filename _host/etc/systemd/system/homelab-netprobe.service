@@ -1,0 +1,17 @@
+[Unit]
+Description=Connection-quality sample: router, nearby and far-away servers
+Documentation=file://@@REPO@@/docs/monitoring-and-alerts.md
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/homelab-netprobe probe
+TimeoutStartSec=60
+# Runs every 2 minutes: keep its routine start and finish lines out of the
+# journal (failures are still logged).
+LogLevelMax=notice
+Nice=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/run/homelab

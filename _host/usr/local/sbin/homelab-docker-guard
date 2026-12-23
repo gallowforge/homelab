@@ -1,0 +1,74 @@
+#!/bin/bash
+# homelab-docker-guard - keep Docker-published ports closed to the outside.
+#
+# Docker publishes a port with DNAT, and the packet then travels FORWARD, not
+# INPUT: a host firewall that allows "only the LAN" (ufw, firewalld, plain
+# nftables) never sees it. Docker's own answer is the DOCKER-USER chain, which
+# it jumps to first and never empties. This fills that chain:
+#
+#   replies, and traffic that did not arrive on the LAN interface
+#   (other containers, the tailnet, loopback)                      pass
+#   new connections from the home network                          pass
+#   new connections from anywhere else on the LAN interface        DROP
+#
+#   homelab-docker-guard apply    write the rules at the top of the chain (idempotent)
+#   homelab-docker-guard check    exit 0 when they are in place
+#   homelab-docker-guard plan     print the rules without touching anything
+#   homelab-docker-guard clear    remove them (only its own: other rules stay)
+#
+# The interface and network come from HOMELAB_LAN_IFACE (or the default route)
+# and HOMELAB_LAN_SUBNET. Works with any firewall front end, because it only
+# uses the chain Docker reserves for the administrator. Started after Docker by
+# homelab-docker-guard.service; the health check alerts if the rules vanish.
+set -uo pipefail
+# shellcheck source=_host/usr/local/lib/homelab/common.sh
+. "${HOMELAB_LIB:-/usr/local/lib/homelab}/common.sh"
+hl_load HOMELAB_LAN_SUBNET
+TAG=homelab-docker-guard
+IFACE=$(hl_lan_iface)
+[ -n "$IFACE" ] || hl_die "cannot find the LAN interface: set HOMELAB_LAN_IFACE in $HL_CONF_NAME"
+
+rules() {
+  cat <<RULES
+-m conntrack --ctstate RELATED,ESTABLISHED -m comment --comment $TAG -j RETURN
+! -i $IFACE -m comment --comment $TAG -j RETURN
+-i $IFACE -s $HOMELAB_LAN_SUBNET -m comment --comment $TAG -j RETURN
+-i $IFACE -m conntrack --ctstate NEW -m comment --comment $TAG -j DROP
+RULES
+}
+
+# unguard: delete this script's own rules and nothing else. Rules somebody else
+# put into the chain stay, below ours.
+unguard() {
+  local r
+  while IFS= read -r r; do
+    # shellcheck disable=SC2086  # a saved rule is a list of iptables arguments
+    iptables -w -D ${r#-A } || return 1
+  done < <(iptables -w -S DOCKER-USER 2>/dev/null | grep -- "--comment $TAG")
+  return 0
+}
+
+case "${1:-}" in
+  plan)
+    rules | sed 's/^/iptables -A DOCKER-USER /' ;;
+  check)
+    n=$(iptables -w -S DOCKER-USER 2>/dev/null | grep -c -- "--comment $TAG" || true)
+    if [ "${n:-0}" -ge 4 ]; then echo "OK $n guard rules in DOCKER-USER (LAN interface $IFACE, network $HOMELAB_LAN_SUBNET)"; exit 0; fi
+    echo "FAILED guard: ${n:-0} of 4 rules in DOCKER-USER"; exit 1 ;;
+  apply)
+    hl_need_root
+    [ "$HOMELAB_DOCKER_GUARD" = on ] || { echo "HOMELAB_DOCKER_GUARD is off: nothing applied"; exit 0; }
+    iptables -w -N DOCKER-USER 2>/dev/null || true          # Docker creates it; make sure it exists before Docker is up
+    unguard || { echo "FAILED guard: cannot remove the old rules from DOCKER-USER"; exit 1; }
+    n=0
+    while IFS= read -r r; do
+      n=$((n + 1))
+      # shellcheck disable=SC2086  # the rule is a list of iptables arguments
+      iptables -w -I DOCKER-USER "$n" $r || { echo "FAILED guard: iptables refused: $r"; exit 1; }
+    done < <(rules)
+    echo "OK $n guard rules in DOCKER-USER (LAN interface $IFACE, network $HOMELAB_LAN_SUBNET)" ;;
+  clear)
+    hl_need_root
+    unguard && echo "OK guard rules removed from DOCKER-USER" ;;
+  *) sed -n '2,20p' "$0"; exit 2 ;;
+esac

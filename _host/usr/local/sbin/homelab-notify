@@ -1,0 +1,258 @@
+#!/bin/bash
+# homelab-notify - the one place that knows how to reach a person.
+#
+# Usage:
+#   homelab-notify [--key KEY [--every HOURS]] <priority> <title> <message...>
+#   homelab-notify --resolve KEY <priority> <title> <message...>
+#
+#   priority   min | low | default | high | urgent
+#   --key      dedupe. An alert with the same KEY is sent at most once every
+#              HOURS (default 6; 0 = only once until resolved). State lives in
+#              /var/lib/homelab/notify/<KEY>. A failed send is retried by the
+#              next call after 30 minutes, not every call.
+#   --resolve  close incident KEY. If an alert for KEY actually reached the
+#              endpoint, this message is sent as the all-clear; if there is no
+#              open incident, nothing is sent and nothing is logged. Safe to
+#              call on every healthy run: silence means healthy.
+#
+# Where it goes is HOMELAB_NOTIFY in /etc/homelab/homelab.conf:
+#   ntfy     POST to the topic URL in HOMELAB_NOTIFY_URL (ntfy.sh or your own
+#            server), with Title, Priority and Tags headers
+#   webhook  POST of one JSON object to HOMELAB_NOTIFY_URL:
+#            {"title","message","priority","key","host","resolved"}
+#   off      nothing is sent; the line still goes to the journal
+#
+# Why dedupe: a public ntfy server limits messages per day and address. A
+# watchdog pushing every 10 minutes during a long outage would use that up and
+# silence EVERY other alert. One incident is one push and one all-clear.
+#
+# Deliberately failure-tolerant: a notification that cannot be sent must never
+# break or block the thing that was trying to report, so this ALWAYS exits 0,
+# also when the settings file is missing or wrong. Every real send attempt is
+# logged with its HTTP code (never the endpoint):
+#   journalctl -t homelab-notify
+set -uo pipefail
+
+# shellcheck source=_host/usr/local/lib/homelab/common.sh
+. "${HOMELAB_LIB:-/usr/local/lib/homelab}/common.sh"
+STATE_DIR=$HL_STATE/notify
+OPERATOR_WAKE=${HOMELAB_OPERATOR_WAKE:-/usr/local/sbin/homelab-operator-wake}
+RETRY_SLEEP=${HOMELAB_NOTIFY_SLEEP:-10}   # tests set 0
+RETRY_FAILED_AFTER=1800   # seconds before a never-delivered alert is re-attempted
+
+log() { # log <level> <text>
+  logger -t homelab-notify -p "user.$1" -- "$2" 2>/dev/null || true
+  echo "homelab-notify: $2" >&2
+}
+
+# opened     when the incident began
+# last_ok    when its alert last reached the endpoint (0 = never)
+# last_try   when an alert was last attempted
+# clear_try  when an all-clear was last attempted and failed (0 = never)
+read_state() { # read_state <file>  -> sets opened last_ok last_try clear_try
+  opened=0; last_ok=0; last_try=0; clear_try=0
+  [ -r "$1" ] || return 0
+  local k v
+  while IFS='=' read -r k v; do
+    case "$v" in ''|*[!0-9]*) continue ;; esac
+    case "$k" in
+      opened) opened=$v ;; last_ok) last_ok=$v ;; last_try) last_try=$v ;; clear_try) clear_try=$v ;;
+    esac
+  done < "$1"
+}
+
+write_state() { # write_state <file>
+  local tmp="$1.tmp.$$"
+  printf 'opened=%s\nlast_ok=%s\nlast_try=%s\nclear_try=%s\n' "$opened" "$last_ok" "$last_try" "$clear_try" > "$tmp" \
+    && mv -f "$tmp" "$1"
+}
+
+# load_endpoint: sets MODE and URL from the settings. Returns 1 (logged) when
+# nothing can be sent.
+load_endpoint() {
+  MODE=${HOMELAB_NOTIFY:-off}; URL=${HOMELAB_NOTIFY_URL:-}
+  case "$MODE" in
+    off) log info "not sent (HOMELAB_NOTIFY=off) prio=$PRIO title=\"$TITLE\""; return 1 ;;
+    ntfy|webhook) ;;
+    *) log err "HOMELAB_NOTIFY='$MODE' is not ntfy, webhook or off - NOT sent: $TITLE"; return 1 ;;
+  esac
+  case "$URL" in
+    http://*|https://*) ;;
+    '') log err "HOMELAB_NOTIFY_URL is empty in $HL_CONF_NAME - NOT sent: $TITLE"; return 1 ;;
+    *) log err "HOMELAB_NOTIFY_URL is not an http(s) URL - NOT sent: $TITLE"; return 1 ;;
+  esac
+  case "$URL" in *[[:space:]\"]*) log err "HOMELAB_NOTIFY_URL has unexpected characters - NOT sent: $TITLE"; return 1 ;; esac
+  return 0
+}
+
+# post: one attempt. The endpoint reaches curl on stdin as a config line, so it
+# is never in the process list or the journal. Sets HTTP_CODE.
+post() {
+  local body
+  if [ "$MODE" = webhook ]; then
+    body=$(jq -nc --arg t "$TITLE" --arg m "$MSG" --arg p "$PRIO" --arg k "${KEY:-}" --arg h "${HOMELAB_NAME:-homelab}" \
+             --argjson r "$RESOLVED" '{title:$t, message:$m, priority:$p, key:$k, host:$h, resolved:$r}') || return 1
+    HTTP_CODE=$(printf 'url = "%s"\n' "$URL" | curl -s -o /dev/null -w '%{http_code}' -m 20 \
+      -H "Content-Type: application/json" --data-raw "$body" --config - 2>/dev/null)
+  else
+    HTTP_CODE=$(printf 'url = "%s"\n' "$URL" | curl -s -o /dev/null -w '%{http_code}' -m 20 \
+      -H "Title: ${TITLE}" -H "Priority: ${PRIO}" -H "Tags: ${TAGS}" --data-raw "${MSG}" --config - 2>/dev/null)
+  fi
+  HTTP_CODE=${HTTP_CODE:-000}
+}
+
+send() { # sets HTTP_CODE and ATTEMPTS; returns 0 on 2xx
+  local attempt
+  HTTP_CODE=000; ATTEMPTS=0
+  for attempt in 1 2 3; do
+    ATTEMPTS=$attempt
+    post
+    case "$HTTP_CODE" in
+      2??) return 0 ;;
+      4??) return 1 ;;          # rate limit or bad request: retrying will not help
+    esac
+    [ "$attempt" -lt 3 ] && sleep "$RETRY_SLEEP"
+  done
+  return 1
+}
+
+main() {
+  local key="" every=6 resolve=""
+  # A broken settings file must not break the caller: say so and leave.
+  # shellcheck disable=SC2119  # hl_load takes optional required-key names; none here
+  if ! ( hl_load ) >/dev/null 2>&1; then
+    log err "the settings file $HL_CONF_NAME is missing or invalid - NOT sent: ${*: -2:1}"
+    exit 0
+  fi
+  # shellcheck disable=SC2119
+  hl_load
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --key)       shift; key="${1:-}";     [ $# -gt 0 ] && shift ;;
+      --key=*)     key="${1#--key=}";       shift ;;
+      --every)     shift; every="${1:-6}";  [ $# -gt 0 ] && shift ;;
+      --every=*)   every="${1#--every=}";   shift ;;
+      --resolve)   shift; resolve="${1:-}"; [ $# -gt 0 ] && shift ;;
+      --resolve=*) resolve="${1#--resolve=}"; shift ;;
+      --)          shift; break ;;
+      *)           break ;;
+    esac
+  done
+
+  PRIO="${1:-default}"
+  TITLE="${2:-Homelab}"
+  if [ $# -ge 2 ]; then shift 2; else shift $#; fi
+  MSG="${*:-(no message)}"
+  TITLE=$(printf '%s' "$TITLE" | tr -d '\r\n')
+  case "$PRIO" in min|low|default|high|urgent) ;; *) PRIO=default ;; esac
+  case "$every" in ''|*[!0-9]*) every=6 ;; esac
+  case "$PRIO" in
+    urgent|high) TAGS="rotating_light" ;;
+    low|min)     TAGS="information_source" ;;
+    *)           TAGS="warning" ;;
+  esac
+
+  # KEY names a file: allow only a safe character set.
+  [ -n "$resolve" ] && key="$resolve"
+  if [ -n "$key" ]; then
+    key=$(printf '%s' "$key" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^\.*//')
+    [ -n "$key" ] || key="_invalid_key"
+  fi
+
+  KEY=$key; RESOLVED=false; [ -n "$resolve" ] && RESOLVED=true
+
+  # ---- no dedupe requested: plain send --------------------------------------
+  if [ -z "$key" ]; then
+    load_endpoint || exit 0
+    if send; then
+      log info "sent prio=$PRIO title=\"$TITLE\" http=$HTTP_CODE attempts=$ATTEMPTS"
+    else
+      log err "FAILED prio=$PRIO title=\"$TITLE\" http=$HTTP_CODE attempts=$ATTEMPTS"
+    fi
+    exit 0
+  fi
+
+  # ---- dedupe / resolve: needs a writable state dir ------------------------
+  if ! mkdir -p "$STATE_DIR" 2>/dev/null || [ ! -w "$STATE_DIR" ]; then
+    if [ -n "$resolve" ]; then exit 0; fi   # cannot know about an incident; stay quiet
+    log warning "state dir $STATE_DIR not writable (not root?) - sending key=$key without dedupe"
+    load_endpoint || exit 0
+    if send; then
+      log info "sent prio=$PRIO key=$key title=\"$TITLE\" http=$HTTP_CODE attempts=$ATTEMPTS (no dedupe)"
+    else
+      log err "FAILED prio=$PRIO key=$key title=\"$TITLE\" http=$HTTP_CODE attempts=$ATTEMPTS (no dedupe)"
+    fi
+    exit 0
+  fi
+
+  local sf="$STATE_DIR/$key" now
+  now=$(date +%s)
+  # Resolve with no open incident is the common case (every healthy watchdog run):
+  # leave before touching the lock so a healthy run writes nothing to disk.
+  if [ -n "$resolve" ] && [ ! -e "$sf" ]; then exit 0; fi
+  # One sender per key at a time (two watchdogs can fire in the same second).
+  mkdir -p "$STATE_DIR/.locks" 2>/dev/null
+  exec 9>"$STATE_DIR/.locks/$key"
+  flock -w 90 9 2>/dev/null || true
+
+  if [ -n "$resolve" ]; then
+    [ -e "$sf" ] || exit 0                         # no open incident: silent no-op
+    read_state "$sf"
+    if [ "$last_ok" -eq 0 ]; then
+      rm -f "$sf"
+      log info "closed key=$key (its alert had never been delivered, so no all-clear sent)"
+      exit 0
+    fi
+    # Do not hammer the endpoint with a failing all-clear on every healthy run.
+    if [ "$clear_try" -gt 0 ] && [ $((now - clear_try)) -lt "$RETRY_FAILED_AFTER" ]; then
+      exit 0
+    fi
+    load_endpoint || exit 0
+    if send; then
+      rm -f "$sf"
+      log info "resolved key=$key prio=$PRIO title=\"$TITLE\" http=$HTTP_CODE attempts=$ATTEMPTS"
+    else
+      clear_try=$now; write_state "$sf"
+      log err "FAILED all-clear key=$key title=\"$TITLE\" http=$HTTP_CODE attempts=$ATTEMPTS (will retry)"
+    fi
+    exit 0
+  fi
+
+  read_state "$sf"
+  if [ -e "$sf" ]; then
+    if [ "$last_ok" -gt 0 ]; then
+      if [ "$every" -eq 0 ] || [ $((now - last_ok)) -lt $((every * 3600)) ]; then
+        log info "suppressed key=$key title=\"$TITLE\" (already sent $(( (now - last_ok) / 60 )) min ago; repeat every ${every}h)"
+        exit 0
+      fi
+    elif [ $((now - last_try)) -lt "$RETRY_FAILED_AFTER" ]; then
+      log info "suppressed key=$key title=\"$TITLE\" (last attempt failed $(( (now - last_try) / 60 )) min ago; retry after 30 min)"
+      exit 0
+    fi
+  fi
+  [ "$opened" -gt 0 ] || opened=$now
+
+  # A new (not deduped) alert also wakes the operator's agent session, if there
+  # is one, whether or not the push arrives. Reminders (low/min) wait for its
+  # daily tick. Never blocks, never fails.
+  if [ "${HOMELAB_AGENT:-off}" = on ]; then
+    case "$PRIO" in default|high|urgent)
+      [ -x "$OPERATOR_WAKE" ] && "$OPERATOR_WAKE" alert "$key" "$TITLE" >/dev/null 2>&1 9>&- & ;;
+    esac
+  fi
+
+  load_endpoint || { last_try=$now; write_state "$sf"; exit 0; }
+  last_try=$now; clear_try=0
+  if send; then
+    last_ok=$now
+    log info "sent prio=$PRIO key=$key title=\"$TITLE\" http=$HTTP_CODE attempts=$ATTEMPTS"
+  else
+    log err "FAILED prio=$PRIO key=$key title=\"$TITLE\" http=$HTTP_CODE attempts=$ATTEMPTS"
+  fi
+  write_state "$sf"
+  exit 0
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi

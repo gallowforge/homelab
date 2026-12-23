@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily wake-up of the AI operator
+Documentation=file://@@REPO@@/docs/operator-charter.md
+# Deliberately NO OnFailure=: homelab-operator-wake always exits 0, and a wake-up
+# that was not delivered is not worth an alert (journalctl -t homelab-operator-wake).
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/homelab-operator-wake tick

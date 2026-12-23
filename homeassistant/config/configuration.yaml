@@ -1,0 +1,21 @@
+# Home Assistant configuration, kept small on purpose. This file shows the
+# pattern (configuration in git, secrets and state out of it); what the home
+# actually automates is not part of this copy. Entity names are invented.
+
+# The default set of integrations. Do not remove.
+default_config:
+
+# Each logged error becomes a system_log_event, so an automation can react to a
+# device command that failed. Read only at start-up.
+system_log:
+  fire_event: true
+
+automation: !include automations.yaml
+
+# Reverse-proxy trust and login bans are set in the interface (Settings >
+# System > Network), not here:
+#   use_x_forwarded_for   on
+#   trusted_proxies       the Docker "proxy" network (HOMELAB_PROXY_SUBNET)
+#   ip_ban_enabled        on, bans are written to ip_bans.yaml
+# The health check reports when the front door gets a 400 (trust lost) or a
+# 403 (the proxy was banned), and lists banned addresses.

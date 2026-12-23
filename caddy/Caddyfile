@@ -1,0 +1,66 @@
+# Caddy: the TLS front door. One site per port, sorted.
+#
+# This file holds no site value. The name and the certificate come from
+# /etc/homelab/homelab.conf through the container's environment:
+#   {$HOMELAB_DOMAIN}          the one DNS name every site answers to
+#   {$HOMELAB_TLS_DIRECTIVE}   "internal", or the two certificate files in /certs
+#
+# Each "# site <port> <stack>" line is read by the health check: it tests the
+# certificate on that port while <stack> is in HOMELAB_STACKS. Adding an app is
+# one such line, one site block, and one port in docker-compose.yml.
+#
+# Upstreams are never the LAN address:
+#   <container>:<port>             apps on the external 'proxy' network (no host port)
+#   host.docker.internal:<port>    host-network apps
+#
+# The file is a single-file bind mount: edit it IN PLACE, never replace it with
+# a new file (the container would keep the old one). Then:
+#   homelab compose caddy exec caddy caddy validate --config /etc/caddy/Caddyfile
+#   sudo homelab-cert-renew --reload
+{
+	# Every site names https:// and its own port, so there is nothing to
+	# redirect and no port 80 to open.
+	auto_https disable_redirects
+}
+
+(tls_common) {
+	tls {$HOMELAB_TLS_DIRECTIVE} {
+		protocols tls1.2 tls1.3
+	}
+}
+
+# site 8443 homeassistant
+# Home Assistant listens on the host network. It trusts X-Forwarded-For only
+# from the proxy network (HOMELAB_PROXY_SUBNET).
+https://{$HOMELAB_DOMAIN}:8443 {
+	import tls_common
+	reverse_proxy host.docker.internal:8123
+}
+
+# site 8445 adguard
+# The AdGuard Home web interface, host network :3002.
+https://{$HOMELAB_DOMAIN}:8445 {
+	import tls_common
+	reverse_proxy host.docker.internal:3002
+}
+
+# site 8446 uptime-kuma
+https://{$HOMELAB_DOMAIN}:8446 {
+	import tls_common
+	reverse_proxy uptime-kuma:3001
+}
+
+# site 8450 couchdb
+# Notes sync (Obsidian LiveSync) talks to this address.
+https://{$HOMELAB_DOMAIN}:8450 {
+	import tls_common
+	reverse_proxy couchdb:5984
+}
+
+# site 8452 vaultwarden
+https://{$HOMELAB_DOMAIN}:8452 {
+	import tls_common
+	reverse_proxy vaultwarden:80 {
+		header_up X-Real-IP {remote_host}
+	}
+}

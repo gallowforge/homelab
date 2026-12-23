@@ -1,0 +1,12 @@
+[Unit]
+Description=Wake the AI operator once a day at 08:10
+
+[Timer]
+# After the backup (05:00), the image updates (05:30) and the health check
+# (07:30), so the night's results are all there to read.
+OnCalendar=*-*-* 08:10:00
+AccuracySec=1s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

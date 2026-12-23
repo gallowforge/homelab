@@ -1,0 +1,59 @@
+# Caddy: the TLS front door. https://<HOMELAB_DOMAIN>:<port>, one port per app
+# (the list is in Caddyfile). Upstreams are never the LAN address:
+#   - apps without a host port (vaultwarden, couchdb, uptime-kuma) by container
+#     name on the external 'proxy' network;
+#   - host-network apps (Home Assistant, the AdGuard web interface) through
+#     host.docker.internal, the Docker host gateway.
+#
+# Update policy: automatic within Caddy 2 (caddy:2). Watchtower applies a new
+# 2.x image at 05:30 once it is more than 3 days old.
+services:
+  caddy:
+    image: caddy:2
+    container_name: caddy
+    restart: unless-stopped
+    environment:
+      TZ: ${HOMELAB_TZ:?run this through 'homelab compose' so /etc/homelab/homelab.conf is read}
+      # The Caddyfile reads these two, so it holds no site value itself.
+      HOMELAB_DOMAIN: ${HOMELAB_DOMAIN:?set HOMELAB_DOMAIN in /etc/homelab/homelab.conf}
+      HOMELAB_TLS_DIRECTIVE: ${HOMELAB_TLS_DIRECTIVE:?run this through 'homelab compose' so /etc/homelab/homelab.conf is read}
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      # The admin API on localhost inside the container (the Caddyfile leaves it
+      # on; `caddy reload` needs it too).
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 5m
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+      start_interval: 5s
+    ports:
+      # One port per site in the Caddyfile. Keep the two lists the same.
+      - "8443:8443"
+      - "8445:8445"
+      - "8446:8446"
+      - "8450:8450"
+      - "8452:8452"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - proxy
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile
+      # <domain>.crt and <domain>.key (HOMELAB_TLS=tailscale or files). Empty
+      # and unused with HOMELAB_TLS=internal.
+      - ${HOMELAB_CERT_DIR:-/etc/homelab/certs}:/certs:ro
+      - caddy_data:/data
+      - caddy_config:/config
+networks:
+  # Shared by Caddy, Uptime Kuma and the apps they reach by name. Created once,
+  # outside any stack, so that no stack's lifecycle can remove it:
+  #   sudo _host/install.sh --bootstrap      (subnet: HOMELAB_PROXY_SUBNET)
+  proxy:
+    external: true
+volumes:
+  caddy_data:
+  caddy_config:

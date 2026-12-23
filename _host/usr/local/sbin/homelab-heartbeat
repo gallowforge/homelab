@@ -1,0 +1,62 @@
+#!/bin/bash
+# homelab-heartbeat - the dead-man switch: ping an outside service, or do not.
+#
+# Nothing running on a server can report that server's own death. So every few
+# minutes (homelab-heartbeat.timer) this pings HOMELAB_HEARTBEAT_URL at an
+# outside service (healthchecks.io or anything compatible), and that service
+# alerts when the pings stop.
+#
+# The ping alone proves only "the server is up and online". Withholding it turns
+# two otherwise silent failures into that same outside alert:
+#   1. The uptime prober is not healthy. It is what alerts for every endpoint;
+#      a hung prober would otherwise be noticed only by the next daily health
+#      run. Checked only when uptime-kuma is in HOMELAB_STACKS, and skipped
+#      while /run/homelab/maintenance exists (it may be recreated then).
+#   2. homelab-health has not completed a real run for more than 29 h. It
+#      rewrites /var/lib/homelab/health/last-run on every real run (dry runs
+#      write nothing). A missing stamp (fresh install) is not an alarm.
+#
+#   exit 0  pinged, or the switch is off (HOMELAB_HEARTBEAT_URL empty)
+#   exit 1  withheld, with the reason on stdout, or the ping could not be sent
+#
+# The unit has no OnFailure= on purpose: the outside service is the alert.
+# The URL reaches curl on stdin, so it is never in the process list or the log.
+set -uo pipefail
+# shellcheck source=_host/usr/local/lib/homelab/common.sh
+. "${HOMELAB_LIB:-/usr/local/lib/homelab}/common.sh"
+# shellcheck disable=SC2119  # no key is required: an empty URL means "off"
+hl_load
+
+PROBER=uptime-kuma
+HEALTH_STAMP=$HL_STATE/health/last-run
+HEALTH_MAX_AGE=${HOMELAB_HEALTH_MAX_AGE:-104400}   # 29 h: the daily run plus slack
+
+if [ -z "$HOMELAB_HEARTBEAT_URL" ]; then
+  echo "heartbeat is off (HOMELAB_HEARTBEAT_URL is empty)"; exit 0
+fi
+
+if ! hl_has_stack "$PROBER"; then
+  :
+elif [ -e "$HL_MAINT_FLAG" ]; then
+  echo "maintenance flag present - prober condition skipped"
+else
+  st=$(timeout 20 docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$PROBER" 2>/dev/null)
+  case "$st" in
+    healthy|running) ;;
+    *) echo "$PROBER is '${st:-missing, or Docker is not answering}' - withholding heartbeat"; exit 1 ;;
+  esac
+fi
+
+if [ -e "$HEALTH_STAMP" ]; then
+  age=$(( $(date +%s) - $(stat -c %Y "$HEALTH_STAMP" 2>/dev/null || date +%s) ))
+  if [ "$age" -gt "$HEALTH_MAX_AGE" ]; then
+    echo "homelab-health has not completed a real run for $(( age / 3600 ))h (limit $(( HEALTH_MAX_AGE / 3600 ))h) - withholding heartbeat. Check: systemctl list-timers homelab-health.timer; journalctl -u homelab-health -n 30"
+    exit 1
+  fi
+fi
+
+if printf 'url = "%s"\n' "$HOMELAB_HEARTBEAT_URL" | curl -fsS -m 10 --retry 3 -o /dev/null --config -; then
+  exit 0
+fi
+echo "the heartbeat ping could not be sent (no route, or the service refused it)"
+exit 1

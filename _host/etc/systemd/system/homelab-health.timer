@@ -1,0 +1,12 @@
+[Unit]
+Description=Run homelab-health every morning
+
+[Timer]
+# After the backup (05:00) and the image updates (05:30), so the night's
+# results are there to read.
+OnCalendar=*-*-* 07:30:00
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

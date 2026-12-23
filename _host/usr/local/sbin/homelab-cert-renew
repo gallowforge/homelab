@@ -1,0 +1,44 @@
+#!/bin/bash
+# homelab-cert-renew - renew the certificate the front door serves, then make it
+# load the new one.
+#
+#   homelab-cert-renew            renew (HOMELAB_TLS=tailscale), then reload
+#   homelab-cert-renew --reload   only make the front door load what is on disk
+#                                 (after you replaced the files yourself)
+#
+# --force matters: the Caddyfile names the certificate files, so its text never
+# changes on renewal. Without --force `caddy reload` sees an identical config,
+# does nothing, and keeps serving the old certificate until it expires.
+#
+# Run weekly by homelab-cert-renew.timer (installed only when HOMELAB_TLS is
+# tailscale). With HOMELAB_TLS=files you renew however you obtained the files and
+# run --reload; with internal, Caddy renews by itself and this is never needed.
+set -uo pipefail
+# shellcheck source=_host/usr/local/lib/homelab/common.sh
+. "${HOMELAB_LIB:-/usr/local/lib/homelab}/common.sh"
+hl_load HOMELAB_DOMAIN
+hl_need_root
+
+reload() {
+  if docker exec caddy caddy reload --config /etc/caddy/Caddyfile --force >/dev/null 2>&1; then
+    echo "OK the front door reloaded its certificate"
+  else
+    echo "FAILED cert: the front door did not reload (docker exec caddy caddy reload --config /etc/caddy/Caddyfile --force)"; return 1
+  fi
+}
+if [ "${1:-}" = --reload ]; then reload; exit $?; fi
+
+case "$HOMELAB_TLS" in
+  tailscale) ;;
+  files)    echo "HOMELAB_TLS=files: renew the files in $HOMELAB_CERT_DIR yourself, then run: homelab-cert-renew --reload"; exit 0 ;;
+  internal) echo "HOMELAB_TLS=internal: Caddy renews its own certificates"; exit 0 ;;
+esac
+dir=$(hl_path "$HOMELAB_CERT_DIR")
+install -d -m 700 "$dir" || { echo "FAILED cert: cannot create $HOMELAB_CERT_DIR"; exit 1; }
+if ! tailscale cert --cert-file "$dir/$HOMELAB_DOMAIN.crt" --key-file "$dir/$HOMELAB_DOMAIN.key" "$HOMELAB_DOMAIN" >/dev/null 2>"$dir/.renew.err"; then
+  echo "FAILED cert: tailscale cert for $HOMELAB_DOMAIN failed: $(head -c 300 "$dir/.renew.err" | tr '\n' ' ')"
+  exit 1
+fi
+chmod 600 "$dir/$HOMELAB_DOMAIN.key"
+echo "OK certificate for $HOMELAB_DOMAIN renewed"
+reload

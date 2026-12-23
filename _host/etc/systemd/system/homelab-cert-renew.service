@@ -1,0 +1,11 @@
+[Unit]
+Description=Renew the front door's certificate and make it load the new one
+Documentation=file://@@REPO@@/docs/design-decisions.md
+After=tailscaled.service docker.service
+OnFailure=homelab-failure@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/homelab-cert-renew
+ExecStartPost=-/usr/local/sbin/homelab-notify --resolve unit-failed-%n default "%n OK again" "The latest run of %n succeeded."
+TimeoutStartSec=10min

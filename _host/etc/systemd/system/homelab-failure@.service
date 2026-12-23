@@ -1,0 +1,10 @@
+[Unit]
+Description=Alert that %i failed
+Documentation=file://@@REPO@@/docs/monitoring-and-alerts.md
+# Deliberately NO OnFailure= here: an alert about an alert unit would loop.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/homelab-failure-notify %i
+# homelab-notify retries a failing send three times and always exits 0.
+TimeoutStartSec=5min
