@@ -1,0 +1,5 @@
+#!/bin/bash
+# fake rsync: records source sets and destination, copies nothing.
+printf 'rsync %s\n' "$*" >> "$FAKE/calls.log"
+[ -e "$FAKE/rsync-fail" ] && exit 23
+exit 0

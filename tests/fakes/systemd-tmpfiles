@@ -1,0 +1,4 @@
+#!/bin/bash
+# fake systemd-tmpfiles: records the call; the estate's directories already exist.
+printf 'systemd-tmpfiles %s\n' "$*" >> "$FAKE/calls.log"
+exit 0

@@ -1,0 +1,8 @@
+#!/bin/bash
+# fake dig: the answer for "@server" is the content of $FAKE/dig-<server>;
+# a missing file means that resolver does not answer.
+printf 'dig %s\n' "$*" >> "$FAKE/calls.log"
+server=""
+for a in "$@"; do case "$a" in @*) server=${a#@} ;; esac; done
+[ -e "$FAKE/dig-$server" ] || exit 9
+cat "$FAKE/dig-$server"

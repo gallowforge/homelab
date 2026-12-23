@@ -1,0 +1,4 @@
+#!/bin/bash
+# fake sudo: there is no root in the suite, so this only runs the command.
+printf 'sudo %s\n' "$*" >> "$FAKE/calls.log"
+exec "$@"

@@ -1,0 +1,10 @@
+#!/bin/bash
+# fake df: the percentages come from $FAKE/df ("<used> <inodes>", default 40 5),
+# so a test never depends on how full the disk under it is.
+used=40; iused=5
+[ -e "$FAKE/df" ] && read -r used iused < "$FAKE/df"
+case "$*" in
+  *pcent,ipcent*) printf 'Use%% IUse%%\n%s%% %s%%\n' "$used" "$iused" ;;
+  *pcent*) printf 'Use%%\n%s%%\n' "$used" ;;
+  *) exec "$PLAIN/df" "$@" ;;
+esac

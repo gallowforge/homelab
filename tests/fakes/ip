@@ -1,0 +1,6 @@
+#!/bin/bash
+# fake ip: one default route.
+case "$*" in
+  *"route show default"*) echo "default via 192.0.2.1 dev ${FAKE_IFACE:-eth0} proto dhcp metric 100" ;;
+esac
+exit 0

@@ -1,0 +1,5 @@
+#!/bin/bash
+# fake ssh: a host is reachable unless it is listed in $FAKE/unreachable.
+printf 'ssh %s\n' "$*" >> "$FAKE/calls.log"
+for a in "$@"; do grep -qxF -- "$a" "$FAKE/unreachable" 2>/dev/null && exit 255; done
+exit 0

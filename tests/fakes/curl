@@ -1,0 +1,34 @@
+#!/bin/bash
+# fake curl: never opens a socket. Records what would have been sent (the URL is
+# recorded so tests can prove which endpoint a message went to) and answers with
+# the HTTP code in $FAKE/curl-code (default 200), or with the next line of
+# $FAKE/curl-seq. $FAKE/curl-down = no network. If $FAKE/webhook.jsonl exists,
+# every accepted POST body is appended to it: the endpoint's own log.
+url=""; data=""; headers=""; want_code=0; method=GET; out=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -H) headers+="[$2]"; shift ;;
+    --data-raw|--data|-d|--data-binary) data=$2; method=POST; shift ;;
+    -w) want_code=1; shift ;;
+    -o) out=$2; shift ;;
+    -m|--retry|-X|--resolve|--connect-timeout) shift ;;
+    --config) IFS= read -r line; url=${line#url = }; url=${url//\"/} ;;
+    -*) ;;
+    *) url=$1 ;;
+  esac
+  shift
+done
+code=200; [ -e "$FAKE/curl-code" ] && code=$(cat "$FAKE/curl-code")
+if [ -s "$FAKE/curl-seq" ]; then    # one code per call, first line first
+  code=$(head -n 1 "$FAKE/curl-seq"); sed -i 1d "$FAKE/curl-seq"
+fi
+[ -e "$FAKE/curl-down" ] && code=000
+printf 'curl %s url=%s headers=%s data=%s\n' "$method" "$url" "$headers" "${data//$'\n'/\\n}" >> "$FAKE/calls.log"
+if [ "$method" = GET ] && [ "$code" != 000 ] && [ "$out" != /dev/null ]; then
+  key=$(printf '%s' "$url" | tr -c 'A-Za-z0-9' '_')
+  [ -e "$FAKE/body-$key" ] && cat "$FAKE/body-$key"
+fi
+case "$method$code" in POST2??) [ -e "$FAKE/webhook.jsonl" ] && printf '%s\n' "$data" >> "$FAKE/webhook.jsonl" ;; esac
+[ "$want_code" = 1 ] && printf '%s' "$code"
+[ "$code" = 000 ] && exit 7
+case "$code" in 2??) exit 0 ;; *) [ "$want_code" = 1 ] && exit 0; exit 22 ;; esac

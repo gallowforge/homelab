@@ -1,0 +1,52 @@
+#!/bin/bash
+# fake systemctl: unit state comes from files under $FAKE.
+#
+# `start <unit>` (and `enable --now <unit>.service`) really runs the unit as it
+# is installed in the estate: its ExecStart, then ExecStartPost on success, or
+# the OnFailure unit on failure, with %n and %i filled in. So the suite proves
+# the wiring between the units, not only the scripts. What the run printed is
+# "the journal" ($FAKE/journal), which the fake journalctl returns.
+printf 'systemctl %s\n' "$*" >> "$FAKE/calls.log"
+unit=${*: -1}
+UD=$HOMELAB_ROOT/etc/systemd/system
+
+unit_file() { # unit_file <name>: the file, or its template for name@instance
+  if [ -e "$UD/$1" ]; then echo "$UD/$1"; return; fi
+  case "$1" in *@*) [ -e "$UD/${1%%@*}@.${1##*.}" ] && echo "$UD/${1%%@*}@.${1##*.}" ;; esac
+}
+key() { sed -n "s/^$2=//p" "$1"; }
+expand() { # expand <command line> <unit name>: specifiers, and the fake root
+  local n=$2 i=""
+  case "$n" in *@*) i=${n#*@}; i=${i%.*} ;; esac
+  printf '%s' "$1" | sed -e "s|%n|$n|g" -e "s|%i|$i|g" -e "s|/usr/local/sbin/|$HOMELAB_ROOT/usr/local/sbin/|g" -e 's|^[-+!@]*||'
+}
+start() { # start <unit>: 0 when ExecStart succeeded
+  local u=$1 f cmd rc=0 post onfail
+  f=$(unit_file "$u"); [ -n "$f" ] || { echo "Unit $u not found." >&2; return 5; }
+  cmd=$(key "$f" ExecStart | head -n 1)
+  case "$u" in homelab-failure@*) ;; *) : > "$FAKE/journal" ;; esac
+  HOMELAB_LIB=$HOMELAB_ROOT/usr/local/lib/homelab bash -c "$(expand "$cmd" "$u")" >> "$FAKE/journal" 2>&1 || rc=$?
+  if [ "$rc" = 0 ]; then
+    while IFS= read -r post; do
+      [ -n "$post" ] && HOMELAB_LIB=$HOMELAB_ROOT/usr/local/lib/homelab bash -c "$(expand "$post" "$u")" >/dev/null 2>&1
+    done < <(key "$f" ExecStartPost)
+  else
+    echo "$u" >> "$FAKE/failed-runs"
+    for onfail in $(key "$f" OnFailure); do start "$(expand "$onfail" "$u")" || true; done
+  fi
+  return "$rc"
+}
+
+case "$*" in
+  start\ *) start "$unit"; exit $? ;;
+  *is-active*) grep -qxF -- "$unit" "$FAKE/inactive" 2>/dev/null && exit 3; exit 0 ;;
+  *is-enabled*) if grep -qxF -- "$unit" "$FAKE/disabled" 2>/dev/null; then echo disabled; exit 1; fi; echo enabled; exit 0 ;;
+  *--failed*|*--state=failed*) cat "$FAKE/failed-units" 2>/dev/null; exit 0 ;;
+  *show*InvocationID*) echo "${FAKE_INVOCATION:-0123456789abcdef}" ;;
+  *show*Result*) echo "${FAKE_RESULT:-exit-code}" ;;
+  *show*ExecMainStatus*) echo "${FAKE_STATUS:-1}" ;;
+  *enable*)
+    sed -i "\|^$unit\$|d" "$FAKE/disabled" 2>/dev/null
+    case "$* " in *"--now "*.service" ") start "$unit" >/dev/null 2>&1 || exit 1 ;; esac ;;
+esac
+exit 0

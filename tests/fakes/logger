@@ -1,0 +1,5 @@
+#!/bin/bash
+# fake logger: the notifier's journal lines, kept for the tests to read.
+shift_args=("$@"); msg=${shift_args[*]: -1}
+printf '%s\n' "$msg" >> "$FAKE/logger.log"
+exit 0

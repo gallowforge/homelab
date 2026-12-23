@@ -1,0 +1,118 @@
+# Two jobs, on every push and pull request.
+#
+#   verify  the static checks and the test suite, exactly as `make verify` runs
+#           them on a workstation. No root, no Docker daemon, no network once
+#           the tools are installed.
+#   e2e     a real install on a throwaway machine: settings file, installer,
+#           three stacks in Docker, a backup through the real unit, the restore
+#           drill, then a deliberate failure that must produce exactly one alert
+#           and one all-clear at a local endpoint. Each step is a script in
+#           ci/e2e/, and the test suite runs the same scripts against fakes.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      ACTIONLINT_VERSION: 1.7.12
+      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+      CADDY_VERSION: 2.11.9
+      CADDY_SHA512: 0e85544340290a16ce4bfb76fe7d65e9de1bf3a6e67f5ccfff30b30d27ea4c73e078077b7bf3e58ae60b6b12e44327705287059c775bca5782e8ee85ea7edd75
+      YAMLLINT_VERSION: 1.37.1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # gitleaks scans the whole history, not just the tip
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install the tools, pinned
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q shellcheck sqlite3 jq
+          python -m pip install --quiet "yamllint==${YAMLLINT_VERSION}"
+          bin="$RUNNER_TEMP/bin"; mkdir -p "$bin"
+          curl -fsSL -o "$RUNNER_TEMP/actionlint.tar.gz" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$bin" actionlint
+          curl -fsSL -o "$RUNNER_TEMP/gitleaks.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$bin" gitleaks
+          curl -fsSL -o "$RUNNER_TEMP/caddy.tar.gz" \
+            "https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_amd64.tar.gz"
+          echo "${CADDY_SHA512}  $RUNNER_TEMP/caddy.tar.gz" | sha512sum -c -
+          tar -xzf "$RUNNER_TEMP/caddy.tar.gz" -C "$bin" caddy
+          echo "$bin" >> "$GITHUB_PATH"
+
+      - name: Static checks (a missing tool is a failure here)
+        env:
+          STRICT: "1"
+        run: make lint
+
+      - name: Test suite
+        if: ${{ !cancelled() }}
+        run: make test
+
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the platform backup set bundles the whole repository
+
+      - name: Install what a server needs besides Docker
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q sqlite3 jq
+          docker version --format 'docker {{.Server.Version}}'
+          docker compose version
+          echo "E2E_ALERTS=$RUNNER_TEMP/homelab-alerts.jsonl" >> "$GITHUB_ENV"
+
+      - name: Start the endpoint that counts alerts
+        run: |
+          nohup python3 ci/fake-notifier.py --port 8099 --log "$E2E_ALERTS" > "$RUNNER_TEMP/notifier.out" 2>&1 &
+          for _ in $(seq 1 20); do curl -fsS -o /dev/null http://127.0.0.1:8099/health && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8099/health
+
+      - name: 1. Settings file
+        run: ci/e2e/10-settings.sh
+      - name: 2. Install from scratch
+        run: ci/e2e/20-install.sh
+      - name: 3. Bring up the stacks
+        run: ci/e2e/30-stacks.sh
+      - name: 4. First backup, verified
+        run: ci/e2e/40-backup.sh
+      - name: 5. Restore drill must PASS
+        run: ci/e2e/50-drill.sh
+      - name: 6. Health check
+        run: ci/e2e/60-health.sh
+      - name: 7. One failure is one alert and one all-clear
+        run: ci/e2e/70-alert.sh
+      - name: 8. Still no drift
+        run: ci/e2e/80-drift.sh
+
+      - name: What happened (always shown)
+        if: ${{ always() }}
+        run: |
+          echo "== containers"; docker ps -a --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}' || true
+          echo "== alerts at the endpoint"; cat "$E2E_ALERTS" 2>/dev/null || true
+          echo "== unit logs"; sudo journalctl -u 'homelab-*' --no-pager -o short-iso -n 200 || true

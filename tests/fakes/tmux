@@ -1,0 +1,10 @@
+#!/bin/bash
+# fake tmux: one session whose existence and foreground command the test decides.
+printf 'tmux %s\n' "$*" >> "$FAKE/calls.log"
+case "$1" in
+  has-session) [ -e "$FAKE/tmux-session" ] || exit 1 ;;
+  new-session) echo shell > "$FAKE/tmux-session" ;;
+  list-panes|display-message) cat "$FAKE/tmux-session" 2>/dev/null || exit 1 ;;
+  send-keys) case "$*" in *"$(cat "$FAKE/tmux-launch" 2>/dev/null || echo __none__)"*) echo agent > "$FAKE/tmux-session" ;; esac ;;
+esac
+exit 0

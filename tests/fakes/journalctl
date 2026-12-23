@@ -1,0 +1,9 @@
+#!/bin/bash
+# fake journalctl: prints the lines the test put in $FAKE/journal (kernel
+# messages for -k, a unit's log otherwise).
+printf 'journalctl %s\n' "$*" >> "$FAKE/calls.log"
+case " $* " in
+  *" -k "*) cat "$FAKE/journal-kernel" 2>/dev/null ;;
+  *) cat "$FAKE/journal" 2>/dev/null ;;
+esac
+exit 0

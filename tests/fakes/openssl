@@ -1,0 +1,10 @@
+#!/bin/bash
+# fake openssl: s_client "connects" by printing the certificate the test says is
+# being served; everything else is the real openssl.
+real=$PLAIN/openssl
+if [ "$1" = s_client ]; then
+  printf 'openssl %s\n' "$*" >> "$FAKE/calls.log"
+  [ -e "$FAKE/served.crt" ] || exit 1
+  cat "$FAKE/served.crt"; exit 0
+fi
+exec "$real" "$@"

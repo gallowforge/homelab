@@ -1,0 +1,46 @@
+#!/bin/bash
+# fake docker: records the call, answers from files the test wrote under $FAKE.
+#   $FAKE/inspect/<name>   "status health restarts [version]" of a container
+#   $FAKE/network-<name>   the subnet of an existing network
+#   $FAKE/docker-down      Docker does not answer at all
+printf 'docker %s\n' "$*" >> "$FAKE/calls.log"
+[ -e "$FAKE/docker-down" ] && { echo "Cannot connect to the Docker daemon" >&2; exit 1; }
+case "$1" in
+  info|version) exit 0 ;;
+  ps)
+    case "$*" in
+      *' -aq'*) for f in "$FAKE"/inspect/*; do [ -e "$f" ] && basename "$f"; done ;;
+      *) for f in "$FAKE"/inspect/*; do
+           [ -e "$f" ] || continue
+           n=$(basename "$f"); read -r st _ < "$f"
+           printf '%s\texample/%s:latest\t0123456789ab\t%s\t%s\n' "$n" "$n" "$st" "$n"
+         done ;;
+    esac ;;
+  image)
+    case "$2" in
+      ls) echo "sha256:1111111111111111111111111111111111111111111111111111111111111111" ;;
+      inspect) printf 'sha256:1111\texample/app:latest\texample/app@sha256:2222\n' ;;
+    esac ;;
+  inspect)
+    name=${*: -1}; fmt=""
+    while [ $# -gt 0 ]; do [ "$1" = -f ] && fmt=$2; shift; done
+    [ -e "$FAKE/inspect/$name" ] || exit 1
+    read -r st hs rc ver < "$FAKE/inspect/$name"
+    case "$fmt" in
+      *RestartCount*) printf '%s|%s|%s\n' "$st" "$hs" "$rc" ;;
+      *image.version*) printf '%s\n' "$ver" ;;
+      *State.Health*) if [ "$hs" = none ]; then echo "$st"; else echo "$hs"; fi ;;
+      *) printf '%s\n' "$st" ;;
+    esac ;;
+  network)
+    case "$2" in
+      inspect) [ -e "$FAKE/network-${*: -1}" ] || exit 1; cat "$FAKE/network-${*: -1}" ;;
+      create) echo created > "$FAKE/network-${*: -1}.created"; echo deadbeef ;;
+    esac ;;
+  compose)
+    [ "$2" = version ] && exit 0
+    printf 'compose-env domain=%s tls=%s front=%s tz=%s\n' "${HOMELAB_DOMAIN:-}" "${HOMELAB_TLS_DIRECTIVE:-}" "${HOMELAB_FRONT_IP:-}" "${HOMELAB_TZ:-}" >> "$FAKE/calls.log"
+    [ -e "$FAKE/compose-fail" ] && exit 1 ;;
+  exec) [ -e "$FAKE/docker-exec-fail" ] && exit 1; exit 0 ;;
+esac
+exit 0

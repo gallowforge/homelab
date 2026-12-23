@@ -1,0 +1,3 @@
+#!/bin/bash
+# fake findmnt: mount options of "/" come from $FAKE/mount-options (default rw).
+if [ -e "$FAKE/mount-options" ]; then cat "$FAKE/mount-options"; else echo "rw,relatime"; fi

@@ -1,0 +1,17 @@
+#!/bin/bash
+# fake iptables: remembers the DOCKER-USER chain in $FAKE/chain.
+printf 'iptables %s\n' "$*" >> "$FAKE/calls.log"
+[ -e "$FAKE/iptables-fail" ] && exit 1
+[ "$1" = -w ] && shift
+case "$1" in
+  -S) [ -e "$FAKE/chain" ] || exit 1; echo "-N DOCKER-USER"; cat "$FAKE/chain" ;;
+  -N) [ -e "$FAKE/chain" ] && exit 1; : > "$FAKE/chain" ;;
+  -F) : > "$FAKE/chain" ;;
+  -A) printf -- '-A %s\n' "${*:2}" >> "$FAKE/chain" ;;
+  -I) # -I CHAIN N rule...
+      rule="-A $2 ${*:4}"
+      { head -n "$(( $3 - 1 ))" "$FAKE/chain"; printf '%s\n' "$rule"; tail -n "+$3" "$FAKE/chain"; } > "$FAKE/chain.new"
+      mv "$FAKE/chain.new" "$FAKE/chain" ;;
+  -D) grep -vxF -- "-A ${*:2}" "$FAKE/chain" > "$FAKE/chain.new"; mv "$FAKE/chain.new" "$FAKE/chain" ;;
+esac
+exit 0
