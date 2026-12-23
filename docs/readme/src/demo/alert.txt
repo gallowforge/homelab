@@ -1,0 +1,19 @@
+$ chmod 644 couchdb/.env                 # a secret file becomes readable by everyone
+$ homelab-health
+  mirror: newest copy went to 'desktop.example.com' 0h ago
+PROBLEM [guards/high] Stack secrets readable by other accounts: couchdb/.env (644). They must be mode 600
+homelab-notify: sent prio=high key=health-guards title="homelab: guards" http=200 attempts=1
+1 problem(s) in 1 of 17 categories
+$ homelab-health                         # still wrong: no second alert
+  mirror: newest copy went to 'desktop.example.com' 0h ago
+PROBLEM [guards/high] Stack secrets readable by other accounts: couchdb/.env (644). They must be mode 600
+homelab-notify: suppressed key=health-guards title="homelab: guards" (already sent 0 min ago; repeat every 20h)
+1 problem(s) in 1 of 17 categories
+$ chmod 600 couchdb/.env
+$ homelab-health
+  mirror: newest copy went to 'desktop.example.com' 0h ago
+homelab-notify: resolved key=health-guards prio=default title="homelab: guards is fine again" http=200 attempts=1
+all healthy (17 categories checked)
+$ jq -r '"\(.priority)\t\(.title)"' $ALERTS     # what the endpoint received
+high	homelab: guards
+default	homelab: guards is fine again

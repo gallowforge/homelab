@@ -1,0 +1,13 @@
+$ homelab doctor
+WARN  HOMELAB_MIRRORS is empty: no copy of the backups leaves this server by itself
+host  x86_64, Example Linux 1, 4 CPU threads, 31 GB memory
+stack adguard caddy vaultwarden couchdb uptime-kuma watchtower homeassistant
+parts tls: tailscale | tailnet: on | notify: ntfy | heartbeat: on | mirrors: off | guard: on | agent: off
+RESULT: settings OK, 1 warning(s)
+$ sed -i 's/^HOMELAB_NOTIFY=.*/HOMELAB_NOTIFY=pigeon/' $ROOT/etc/homelab/homelab.conf
+$ homelab-backup
+homelab: HOMELAB_NOTIFY has an unexpected value 'pigeon' in /etc/homelab/homelab.conf (see homelab.conf.example)
+$ sed -i 's/^HOMELAB_NOTIFY=.*/HOMELAB_NOTIFY=ntfy/; s/^HOMELAB_DOMAIN=.*/HOMELAB_DOMAIN=/' $ROOT/etc/homelab/homelab.conf
+$ homelab doctor | grep -E '^(ERROR|RESULT)'
+ERROR HOMELAB_DOMAIN is empty, and the settings above it need it
+RESULT: 1 error(s), 1 warning(s)

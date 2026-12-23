@@ -1,13 +1,15 @@
 # homelab: the README's look
 
-**Glass.** The README belongs to the same family as the author's GitHub profile: real output as frosted-glass windows floating in light, with depth, refraction and one part of each window lifted out toward the viewer. Nothing in a window is drawn by hand. The terminals are the real output of this repo's scripts (`scripts/readme-demo.sh` runs them on synthetic data); the charter, the numbers and the diagram are typeset from `docs/ai-operator.md` and the repo's own config.
+**Straight captures.** Every image is a terminal session, shown flat: monospace text on a plain panel with 10 px corners and a 1 px hairline border (`#30363d` in the dark image, `#d0d7de` in the light one), transparent outside the corners. No perspective, no glow, no window decoration, no drawing.
 
-**One idea per image.** Each image lifts out the one line that proves its point: the drill's result, Vaultwarden restored and identical to live, the push that was held back, the drifted line put back, the command that stops the operator, the internet with no way in.
+**Real output.** The text is what this repository's scripts print. `scripts/readme-demo.sh` runs them on a throwaway server made of synthetic data and writes each session to `docs/readme/src/demo/`. A line is a prompt followed by the command exactly as it ran, then whatever it printed. Nothing is edited afterwards, so archive names carry the day the capture was made. The capture stops if any line names the machine it was made on.
 
-**Dark first.** The dark images are the main work: a night room with soft shafts of green-white light, dark glass and dark terminals, edges that dissolve into GitHub's `#0d1117`. The light images use the same compositions in daylight, with paper-white terminals and soft window shadows, dissolving into `#ffffff`. Colour is spent only on meaning: green for checks that passed, amber for drift and held-back pushes, red for a failure.
+**Colour says what the line already says.** Green for a result that passed, red for a problem, amber for drift, blue for the command, grey for prompts, comments and notes. Results that end a run are bold. The colours are GitHub's own for each theme, so a panel sits on the page like a code block.
 
-**Type.** Geist for headings, numbers and prose; Geist Mono for terminals and labels.
+**Dark and light.** Each image exists twice and the README picks by `prefers-color-scheme`. Dark panel `#0d1117`, light panel `#ffffff`.
 
-**Motion.** The hero is an 8-second loop: the glass holds still while the light moves through the room and the drill's result floats in front. Every other image is a still.
+**Size.** 1280 CSS px wide at twice the pixel density, lossless WebP. The hero is 1280 x 800; the others are as tall as their text. `social.png` is the 1280 x 640 preview card: the name, the promise and the short session, flat.
 
-**Rebuild.** `scripts/readme-visuals.sh` (see its header). Sources: `docs/readme/src/textures.mjs` (window content), `docs/readme/src/layouts.js` (compositions), `docs/readme/src/glass/` (the renderer: three.js in headless Chromium). Dates and archive names are removed from the captured lines so the images do not age; nothing else in them is changed.
+**Type.** JetBrains Mono 16 px for sessions, falling back to the system's monospace face. Inter for the two lines of words on the preview card, falling back to the system's sans.
+
+**Rebuild.** `make shots`, which is `scripts/readme-demo.sh` then `scripts/readme-visuals.sh`. The typesetter is `docs/readme/src/render.py`; a headless Chromium photographs its page. The images are: `hero` (drift check, backup, restore drill, health check), `alert` (one problem, one alert, one all-clear) and `drift` (a hand edit found and put back).

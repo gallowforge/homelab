@@ -1,229 +1,311 @@
-<a href="docs/README.md#gh-dark-mode-only"><picture><source media="(max-width: 767px)" srcset="docs/readme/hero-dark-phone.webp 2.835x"><source srcset="docs/readme/hero-dark.webp 2x"><img src="docs/readme/hero-dark.webp" width="840" alt="homelab. Fifteen services on a Raspberry Pi 5, managed as code, with backups that prove themselves. At the centre, a glass terminal shows the weekly restore drill: nine sets, each PASS, with its result lifted out in front, restore test: 9 passed, 0 failed. Beside it float the push that reached the phone when a backup failed and the all-clear that followed, the nightly backup run, the install tool putting a drifted file back, the charter of the AI operator and the diagram of the house."></picture></a><a href="docs/README.md#gh-light-mode-only"><picture><source media="(max-width: 767px)" srcset="docs/readme/hero-light-phone.webp 2.835x"><source srcset="docs/readme/hero-light.webp 2x"><img src="docs/readme/hero-light.webp" width="840" alt="homelab. Fifteen services on a Raspberry Pi 5, managed as code, with backups that prove themselves. At the centre, a glass terminal shows the weekly restore drill: nine sets, each PASS, with its result lifted out in front, restore test: 9 passed, 0 failed. Beside it float the push that reached the phone when a backup failed and the all-clear that followed, the nightly backup run, the install tool putting a drifted file back, the charter of the AI operator and the diagram of the house."></picture></a>
+# homelab
 
-A household quietly depends on a few services: DNS, the password vault, notes, the smart home. This repo runs them on one Raspberry Pi 5 the way an operations team would. Every hand-written file, host configuration included, lives in git at its live path, and a tool proves the machine still matches. Each night the backups are written, verified and only then pruned, and each week a drill restores them. A failure reaches one phone as one push, and an always-on Claude Code session investigates it under a written charter.
+A home server kept as code: every service is backed up and verified each night, restored in a drill each week, and watched by alerts that fire once per problem.
 
-<p align="center"><a href="#quickstart"><b>Quickstart</b></a> &nbsp;·&nbsp; <a href="#how-it-works">How it works</a> &nbsp;·&nbsp; <a href="https://github.com/gallowforge/homelab/releases">Releases</a></p>
+[![CI](https://img.shields.io/github/actions/workflow/status/gallowforge/homelab/ci.yml?branch=main&style=flat&label=CI)](https://github.com/gallowforge/homelab/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/gallowforge/homelab?style=flat&label=release)](https://github.com/gallowforge/homelab/releases)
+[![Licence](https://img.shields.io/github/license/gallowforge/homelab?style=flat&label=licence)](LICENSE)
 
-<a href="docs/design-decisions.md#gh-dark-mode-only"><picture><source media="(max-width: 767px)" srcset="docs/readme/numbers-dark-phone.webp 2.835x"><source srcset="docs/readme/numbers-dark.webp 2x"><img src="docs/readme/numbers-dark.webp" width="840" alt="15 services on one Raspberry Pi 5. 12 backup sets verified every night. A 10-second weekly restore drill, in RAM. 0 port forwards, with UPnP off." loading="lazy"></picture></a><a href="docs/design-decisions.md#gh-light-mode-only"><picture><source media="(max-width: 767px)" srcset="docs/readme/numbers-light-phone.webp 2.835x"><source srcset="docs/readme/numbers-light.webp 2x"><img src="docs/readme/numbers-light.webp" width="840" alt="15 services on one Raspberry Pi 5. 12 backup sets verified every night. A 10-second weekly restore drill, in RAM. 0 port forwards, with UPnP off." loading="lazy"></picture></a>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/hero-dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="docs/readme/hero-light.webp">
+  <img src="docs/readme/hero-dark.webp" width="1280" alt="A terminal session: the drift check ends with RESULT: no drift, the backup writes and verifies seven sets, the restore drill passes all seven, and the health check reports all healthy.">
+</picture>
 
-<sub>Figures from the live Pi. This public copy carries 9 of its 15 containers, 9 of its 12 backup sets and 12 of its 21 timers; see <a href="#what-this-copy-leaves-out">what it leaves out</a>. Every terminal in these images is real output of this repo's scripts, run by <a href="scripts/readme-demo.sh"><code>scripts/readme-demo.sh</code></a> on synthetic data.</sub>
+[Quickstart](#quickstart) · [Make it yours](#make-it-yours) · [How it is tested](#how-it-is-tested) · [Backups and restore](docs/backups-and-restore.md) · [Monitoring and alerts](docs/monitoring-and-alerts.md) · [Design decisions](docs/design-decisions.md) · [Operator charter](docs/operator-charter.md)
 
-## Backups are verified before anything is deleted
+The session above is real output on synthetic data. `make demo` runs it on your machine with no root, no Docker and no network.
 
-The [backup engine](_host/usr/local/sbin/homelab-backup) writes every set in [`backups.conf`](_host/etc/homelab/backups.conf), checks it (SQLite `quick_check` and row counts, required members) and only then prunes older archives, never the newest three. A set that fails keeps everything it had and sends one push. The archives leave for a desktop PC, which pulls them nightly without `--delete`, and for a MacBook every 20 minutes.
+## The problem
 
-<a href="docs/backups-and-restore.md#gh-dark-mode-only"><picture><source media="(max-width: 767px)" srcset="docs/readme/backups-dark-phone.webp 2.835x"><source srcset="docs/readme/backups-dark.webp 2x"><img src="docs/readme/backups-dark.webp" width="840" alt="The nightly run of sudo homelab-backup: nine sets, each ok, with its size, members and checks such as ciphers=412 and quick_check ok, then backup run OK: 9 sets in 1s. In front, a bad night: with Vaultwarden's signing key moved away, the run prints FAILED vaultwarden: required file rsa_key.pem is missing, nothing pruned, and BACKUP RUN HAD FAILURES. Older archives of failed sets were kept." loading="lazy"></picture></a><a href="docs/backups-and-restore.md#gh-light-mode-only"><picture><source media="(max-width: 767px)" srcset="docs/readme/backups-light-phone.webp 2.835x"><source srcset="docs/readme/backups-light.webp 2x"><img src="docs/readme/backups-light.webp" width="840" alt="The nightly run of sudo homelab-backup: nine sets, each ok, with its size, members and checks such as ciphers=412 and quick_check ok, then backup run OK: 9 sets in 1s. In front, a bad night: with Vaultwarden's signing key moved away, the run prints FAILED vaultwarden: required file rsa_key.pem is missing, nothing pruned, and BACKUP RUN HAD FAILURES. Older archives of failed sets were kept." loading="lazy"></picture></a>
+A home server collects jobs that nobody else in the house will do. It answers DNS for every device, holds the password vault and syncs the notes. Then it runs untouched for months, and the failures that matter are the quiet ones:
 
-## A backup only counts once it has been restored
+- the backup job that stopped, or that writes an archive nobody can restore
+- the file fixed by hand on the server one night and forgotten
+- the alert that fired two hundred times, was muted, and then stayed silent for the real outage
 
-Every Sunday at 05:45 the [restore drill](_host/backup-restore-test.sh) unpacks the newest archive of every set into RAM and checks it against the live data: integrity checks and row counts, the vault's signing key byte for byte, the git bundle against the live `HEAD`, the secrets compared without ever being printed. It takes about 10 seconds and writes nothing to the flash stick.
+This repository is how one such server is run. It comes down to four rules, each enforced by a script and each covered by tests.
 
-<a href="docs/backups-and-restore.md#gh-dark-mode-only"><picture><source media="(max-width: 767px)" srcset="docs/readme/drill-dark-phone.webp 2.835x"><source srcset="docs/readme/drill-dark.webp 2x"><img src="docs/readme/drill-dark.webp" width="840" alt="The weekly restore drill, sudo _host/backup-restore-test.sh: a PASS line for each of the nine sets and restore test: 9 passed, 0 failed. Lifted out in front: PASS vaultwarden: integrity_check ok, ciphers=412 (live now 412), rsa_key.pem present and identical to live." loading="lazy"></picture></a><a href="docs/backups-and-restore.md#gh-light-mode-only"><picture><source media="(max-width: 767px)" srcset="docs/readme/drill-light-phone.webp 2.835x"><source srcset="docs/readme/drill-light.webp 2x"><img src="docs/readme/drill-light.webp" width="840" alt="The weekly restore drill, sudo _host/backup-restore-test.sh: a PASS line for each of the nine sets and restore test: 9 passed, 0 failed. Lifted out in front: PASS vaultwarden: integrity_check ok, ciphers=412 (live now 412), rsa_key.pem present and identical to live." loading="lazy"></picture></a>
-
-## One incident, one push, one all-clear
-
-Every alert goes through [one notifier](_host/usr/local/bin/homelab-notify.sh): at most one push per incident and interval, and an all-clear only if the alert really reached the phone. A failed unit [quotes its own log lines](_host/usr/local/sbin/homelab-failure-notify), with known credential patterns redacted. With nothing open, the all-clear call does nothing at all: silence means healthy.
-
-<a href="docs/monitoring-and-alerts.md#gh-dark-mode-only"><picture><source media="(max-width: 767px)" srcset="docs/readme/alerts-dark-phone.webp 2.835x"><source srcset="docs/readme/alerts-dark.webp 2x"><img src="docs/readme/alerts-dark.webp" width="840" alt="The notifier's journal for one incident: sent prio=high for homelab-backup.service failed on raspberrypi, then suppressed (already sent 14 min ago; repeat every 20h), lifted out in front, then resolved. Beside it, the two pushes as they reach the phone: the failure, quoting FAILED vaultwarden: required file rsa_key.pem is missing, nothing pruned, and homelab-backup.service OK again." loading="lazy"></picture></a><a href="docs/monitoring-and-alerts.md#gh-light-mode-only"><picture><source media="(max-width: 767px)" srcset="docs/readme/alerts-light-phone.webp 2.835x"><source srcset="docs/readme/alerts-light.webp 2x"><img src="docs/readme/alerts-light.webp" width="840" alt="The notifier's journal for one incident: sent prio=high for homelab-backup.service failed on raspberrypi, then suppressed (already sent 14 min ago; repeat every 20h), lifted out in front, then resolved. Beside it, the two pushes as they reach the phone: the failure, quoting FAILED vaultwarden: required file rsa_key.pem is missing, nothing pruned, and homelab-backup.service OK again." loading="lazy"></picture></a>
-
-## The repo is the machine
-
-Host files live in [`_host/`](_host) at their live paths, and [`MANIFEST`](_host/MANIFEST) gives each one its mode, owner and the follow-up a change needs. [`install.sh`](_host/install.sh) compares every entry with the live system and ends with `RESULT: no drift` or the difference. `--apply` refuses uncommitted files, keeps the old copy and prints follow-ups instead of restarting anything. The daily health check runs the same comparison.
-
-<a href="docs/design-decisions.md#gh-dark-mode-only"><picture><source media="(max-width: 767px)" srcset="docs/readme/drift-dark-phone.webp 2.835x"><source srcset="docs/readme/drift-dark.webp 2x"><img src="docs/readme/drift-dark.webp" width="840" alt="Three runs of the install tool. sudo _host/install.sh finds a hand edit in /etc/fail2ban/jail.local and ends with RESULT: DRIFT. sudo _host/install.sh --apply etc/fail2ban/jail.local installs the repo's version, saves the old file and prints the follow-up it did not run, sudo fail2ban-client reload; the change, -maxretry = 3 and +maxretry = 5, is lifted out in front. The next run ends with RESULT: no drift." loading="lazy"></picture></a><a href="docs/design-decisions.md#gh-light-mode-only"><picture><source media="(max-width: 767px)" srcset="docs/readme/drift-light-phone.webp 2.835x"><source srcset="docs/readme/drift-light.webp 2x"><img src="docs/readme/drift-light.webp" width="840" alt="Three runs of the install tool. sudo _host/install.sh finds a hand edit in /etc/fail2ban/jail.local and ends with RESULT: DRIFT. sudo _host/install.sh --apply etc/fail2ban/jail.local installs the repo's version, saves the old file and prints the follow-up it did not run, sudo fail2ban-client reload; the change, -maxretry = 3 and +maxretry = 5, is lifted out in front. The next run ends with RESULT: no drift." loading="lazy"></picture></a>
-
-## An AI operator on call, under a written charter
-
-An always-on Claude Code session is woken by alerts and runs a daily round at 08:10. It works to a priority order, with lines that a blanket "yes" does not move, and every change it makes is a commit with a reason. Alerts it causes reach the owner's phone like any other, and one command stops it. More in [docs/ai-operator.md](docs/ai-operator.md).
-
-<a href="docs/ai-operator.md#gh-dark-mode-only"><picture><source media="(max-width: 767px)" srcset="docs/readme/operator-dark-phone.webp 2.835x"><source srcset="docs/readme/operator-dark.webp 2x"><img src="docs/readme/operator-dark.webp" width="840" alt="The charter as a glass page: when two goods collide, in this order: nothing precious is lost, nothing private is exposed, the owner is never locked out, what the house uses every day keeps working, everything else. Then the lines a blanket yes does not move, and the one command that stops it, sudo systemctl stop claude-session caretaker-tick.timer, lifted out in front. Beside it, the line typed into the operator's session when the backup failed: [caretaker alert 05:00] Automated, not from the owner." loading="lazy"></picture></a><a href="docs/ai-operator.md#gh-light-mode-only"><picture><source media="(max-width: 767px)" srcset="docs/readme/operator-light-phone.webp 2.835x"><source srcset="docs/readme/operator-light.webp 2x"><img src="docs/readme/operator-light.webp" width="840" alt="The charter as a glass page: when two goods collide, in this order: nothing precious is lost, nothing private is exposed, the owner is never locked out, what the house uses every day keeps working, everything else. Then the lines a blanket yes does not move, and the one command that stops it, sudo systemctl stop claude-session caretaker-tick.timer, lifted out in front. Beside it, the line typed into the operator's session when the backup failed: [caretaker alert 05:00] Automated, not from the owner." loading="lazy"></picture></a>
-
-## How it works
-
-AdGuard answers DNS for every device in the house. Caddy is the only TLS front door, one port per app on the tailnet name, and devices away from home come in over Tailscale; nothing is forwarded from the internet. Each service is a Docker Compose stack, and the host jobs are systemd timers that report failures through one alert template.
-
-<a href="docs/design-decisions.md#gh-dark-mode-only"><picture><source media="(max-width: 767px)" srcset="docs/readme/topology-dark-phone.webp 2.835x"><source srcset="docs/readme/topology-dark.webp 2x"><img src="docs/readme/topology-dark.webp" width="840" alt="The house around the Pi. The home LAN (192.168.1.0/24) and devices away over Tailscale reach the Raspberry Pi 5 at 192.168.1.10; the internet has 0 port forwards, lifted out in front. On the Pi: AdGuard Home for DNS on port 53 and Caddy, the only TLS front door, at raspberrypi.example-tailnet.ts.net, with Home Assistant 8443, Dockge 8444, the AdGuard admin 8445, Uptime Kuma 8446, CouchDB 8450, Vaultwarden 8452 and Syncthing 8453. The systemd timers: 05:00 backup, 05:30 Watchtower updates, Sunday 05:45 restore drill, 07:30 health check, 08:10 the operator's round, a heartbeat every 5 minutes. Out of the Pi: a nightly pull to a desktop PC, a push to a MacBook every 20 minutes, one push per incident through ntfy.sh, and a heartbeat to healthchecks.io." loading="lazy"></picture></a><a href="docs/design-decisions.md#gh-light-mode-only"><picture><source media="(max-width: 767px)" srcset="docs/readme/topology-light-phone.webp 2.835x"><source srcset="docs/readme/topology-light.webp 2x"><img src="docs/readme/topology-light.webp" width="840" alt="The house around the Pi. The home LAN (192.168.1.0/24) and devices away over Tailscale reach the Raspberry Pi 5 at 192.168.1.10; the internet has 0 port forwards, lifted out in front. On the Pi: AdGuard Home for DNS on port 53 and Caddy, the only TLS front door, at raspberrypi.example-tailnet.ts.net, with Home Assistant 8443, Dockge 8444, the AdGuard admin 8445, Uptime Kuma 8446, CouchDB 8450, Vaultwarden 8452 and Syncthing 8453. The systemd timers: 05:00 backup, 05:30 Watchtower updates, Sunday 05:45 restore drill, 07:30 health check, 08:10 the operator's round, a heartbeat every 5 minutes. Out of the Pi: a nightly pull to a desktop PC, a push to a MacBook every 20 minutes, one push per incident through ntfy.sh, and a heartbeat to healthchecks.io." loading="lazy"></picture></a>
-
-| Question | Method |
+| Rule | What enforces it |
 | --- | --- |
-| How do devices away from home get in? | Tailscale (WireGuard): CGNAT and no IPv6 rule out port forwarding. At home, AdGuard answers the tailnet name with the LAN address, so the same HTTPS links work everywhere. [More](docs/design-decisions.md#tailscale-instead-of-port-forwarding) |
-| What stops Docker from bypassing the firewall? | Docker publishes ports with DNAT, which skips ufw's INPUT rules. [`after.rules`](_host/etc/ufw/after.rules) fills `DOCKER-USER`, so a published port stays closed to anything arriving on `eth0` from outside the LAN. [More](docs/design-decisions.md#closing-dockers-ufw-bypass) |
-| What if the Pi's DNS stops? | No fallback resolver, on purpose: Apple devices raced it and lost every local name. Parallel DoH upstreams, `oom_score_adj: -500`, a DNS probe every 60 s and an urgent push. [More](docs/design-decisions.md#no-fallback-dns-on-purpose) |
-| How are updates applied? | Watchtower at 05:30, after the verified backup: labelled containers only, images at least 3 days old, one container at a time. [More](docs/design-decisions.md#updates-in-tiers-after-the-backup) |
-| How is the flash stick protected? | Scratch data in RAM (`/run`, `/dev/shm`, zram), a capped journal, alerts on heavy writes or a USB 2 link, and no hardware watchdog. [More](docs/design-decisions.md#written-for-a-flash-stick) |
-| How is the Pi's own death noticed? | A heartbeat to healthchecks.io every 5 minutes, withheld when Uptime Kuma is unhealthy or the health check has not run for 29 hours. [More](docs/monitoring-and-alerts.md#dead-man-switch) |
+| A backup counts only after it is verified. | `homelab-backup` opens every archive it wrote and checks the members it must contain. Older archives are pruned only after that, and never the newest three. A set that fails keeps everything it had. |
+| A backup counts only after it was restored. | `homelab-restore-drill` restores the newest archive of every set into RAM each week and proves the copy is usable: SQLite integrity, row counts next to the live count, key files identical to live, the repository bundle cloned. |
+| One problem is one alert. | `homelab-notify` sends one push when a problem appears, stays quiet while it lasts, and sends one all-clear when it is gone. |
+| The repository says what is installed. | `_host/install.sh` compares every host file with the repository and prints the difference. `--apply` installs only from committed files. |
 
-Every rule above came from something that broke; the seven that cost the most, and what each one changed, are in [past failures](docs/past-failures.md).
+Everything that differs from one house to the next is in one settings file, [`homelab.conf.example`](homelab.conf.example). No script, unit or compose file has an address, a name or an account baked in.
 
-<details>
-<summary><b>Goals, in priority order</b></summary>
-<br />
+## See it work
 
-When two goals conflict, the lower number wins.
+A secret file becomes readable by everyone. The daily health check finds it and sends one alert. Run again, the problem is still listed but nothing more is sent. After the fix, one all-clear. The last command prints what the webhook endpoint received: two messages.
 
-1. **Never lose data.** The password vault, notes, the personal vault, Home Assistant's config and the backups themselves come before uptime and before convenience. A backup counts only once a restore has read it back.
-2. **Private by default.** Nothing is reachable from the internet unless that was a deliberate, written decision. No forwarded ports, no new public names, no secret in git.
-3. **The house keeps working.** DNS first, then the vault and Home Assistant. Risky work happens after the backup, one container at a time, and fails loudly instead of quietly falling back to something that half works.
-4. **Every change is visible, reproducible and reversible.** Git holds every hand-written file, the install tool refuses uncommitted host files, and the operator's actions are in the git log and a journal.
-5. **Low maintenance.** Automated checks over manual care. A manual step that has to be remembered is treated as a bug in the tooling.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/alert-dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="docs/readme/alert-light.webp">
+  <img src="docs/readme/alert-dark.webp" width="1280" alt="A terminal session: a file mode is changed to 644, homelab-health reports the problem and sends one alert, a second run suppresses the repeat, the mode is fixed, the next run sends the all-clear, and the endpoint log holds exactly two messages.">
+</picture>
 
-The hardware watchdog stays off because on this flash stick an abrupt reset costs data (1 beats 3). Updates wait for the verified backup and a 3-day cooldown, even though known fixes then wait a few days (1 beats 5).
+A script is edited by hand on the server. The drift check shows the changed line. `--apply` refuses to install while the repository itself has uncommitted changes, then puts the committed file back and keeps the old one.
 
-</details>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/drift-dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="docs/readme/drift-light.webp">
+  <img src="docs/readme/drift-dark.webp" width="1280" alt="A terminal session: a line is appended to an installed script, install.sh prints the diff and RESULT: DRIFT, install.sh --apply refuses while the repository has uncommitted changes, then installs the committed file and the next check ends with RESULT: no drift.">
+</picture>
 
-<details>
-<summary><b>Services and how each is reached</b></summary>
-<br />
+In these sessions `$ROOT` is a throwaway directory that stands in for `/`, and `$ALERTS` is the log of a stand-in webhook endpoint. The scripts are the ones in [`_host/`](_host), unchanged. [`scripts/readme-demo.sh`](scripts/readme-demo.sh) captures the sessions and [`scripts/readme-visuals.sh`](scripts/readme-visuals.sh) renders them.
 
-| Service | What it does | How it is reached |
-|---|---|---|
-| AdGuard Home | DNS and ad blocking for every device in the house | `:53`; web UI through Caddy `:8445` |
-| Caddy | The only TLS front door. One port per site, tailnet certificate | `:8443-8453` |
-| Vaultwarden | Bitwarden-compatible password server | Caddy `:8452` only, no host port |
-| CouchDB | Obsidian LiveSync backend | Caddy `:8450` only, no host port |
-| Home Assistant | Home automation, HomeKit bridges, Hue scenes, TV picture mode | Caddy `:8443`; LAN `:8123` for phone shortcuts |
-| Syncthing | Replicates a personal file vault to the PC and the MacBook | GUI through Caddy `:8453` |
-| Uptime Kuma | Endpoint monitors, alerts through ntfy | Caddy `:8446` only, no host port |
-| Dockge | Web UI for the compose stacks. Holds `docker.sock` | Caddy `:8444` only, no host port |
-| Watchtower | The only automatic updater, with tiers and a cooldown | none |
-| HyperHDR + tv-mood | Hue lamps follow the TV picture | host services, see [docs/tv-ambient-lighting.md](docs/tv-ambient-lighting.md) |
-| Claude Code | Always-on operator session | host service, see [docs/ai-operator.md](docs/ai-operator.md) |
+## Where it runs
 
-Host: Raspberry Pi OS Lite 64-bit (Debian 12), Docker CE with Compose, Tailscale. The root filesystem is on a USB flash stick, which shapes many of the [design decisions](docs/design-decisions.md).
+This is the public copy of the configuration of one home server: an x86-64 machine with 8 cores and 16 threads, 32 GB of memory and NVMe storage, on a rolling-release distribution. Its root file system is encrypted and unlocks from the TPM, so it boots unattended, and sleep is disabled on purpose.
 
-</details>
+The copy carries the part that is useful to anyone and leaves the rest out. Both columns were measured, not remembered.
 
-<details>
-<summary><b>Repository layout</b></summary>
-<br />
+| | On that server | In this copy |
+| --- | --- | --- |
+| Containers | 18 | 7, one per stack |
+| Backup sets, verified nightly | 12 | 7 |
+| Sets restored by the weekly drill | 12 of 12 | 7 of 7 |
+| Timers | 22 | 9 |
+| Alert conditions | 80 in 18 categories | 54 in 17 categories |
 
-```
-.
-├── adguard/                 DNS: compose file, self-healing rewrite pin (pin-update.sh)
-├── caddy/                   TLS front door: compose file, Caddyfile
-├── couchdb/                 Obsidian LiveSync backend
-├── dockge/                  compose UI
-├── homeassistant/           compose file, YAML config, Hue scenes, TV picture mode
-├── syncthing/               vault replication
-├── uptime-kuma/             endpoint monitors
-├── vaultwarden/             password server
-├── watchtower/              tiered updater
-├── _host/                   host files, stored at their live paths
-│   ├── MANIFEST             every host file: mode, owner, follow-up after a change
-│   ├── install.sh           diff, apply, pull, bootstrap
-│   ├── etc/                 docker, ufw, fail2ban, journald, sysctl, tmpfiles,
-│   │                        systemd units, the backup list
-│   ├── usr/local/           backup engine, health check, notifier, heartbeat gate,
-│   │                        netprobe, caretaker scripts, tv-mood
-│   ├── backup-restore-test.sh   the weekly restore drill
-│   ├── watchdog-tests.sh        stubbed tests for the notifier and netprobe
-│   └── git-hooks/pre-commit     refuses secrets
-├── docs/                    the deeper write-ups, indexed in docs/README.md
-│   └── readme/              README images, their sources and the captured demo output
-├── scripts/                 readme-demo.sh (sandboxed demo runs), readme-visuals.sh (renders)
-├── .github/workflows/       CI: validate.yml
-├── SECURITY.md              threat model, secret handling, how to report
-└── CHANGELOG.md
+The seven stacks: [AdGuard Home](adguard) (the house's DNS), [Caddy](caddy) (the TLS front door), [Vaultwarden](vaultwarden) (passwords), [CouchDB](couchdb) (notes sync), [Uptime Kuma](uptime-kuma) (endpoint probes), [Watchtower](watchtower) (image updates) and, optionally, [Home Assistant](homeassistant).
+
+## Why it is built this way
+
+```mermaid
+flowchart LR
+  subgraph house[Home network]
+    devices[Phones, laptops, TV]
+    router[Router: second resolver]
+  end
+  subgraph server[The server]
+    dns[AdGuard Home: first resolver]
+    door[Caddy: one name, one TLS port per app]
+    apps[Vaultwarden, CouchDB, Uptime Kuma, Home Assistant]
+    backup[homelab-backup: nightly, verified]
+    drill[homelab-restore-drill: weekly]
+    health[homelab-health: daily, 17 categories]
+    notify[homelab-notify: one alert, one all-clear]
+  end
+  outside[Outside dead-man switch]
+  person[You]
+  devices --> dns
+  devices --> router
+  router -->|asks the server first| dns
+  devices --> door --> apps
+  apps --> backup --> drill
+  backup --> health
+  drill --> health
+  health --> notify --> person
+  server -.->|heartbeat| outside -.-> person
 ```
 
-Each stack keeps its secrets in a `.env` file (mode 600, never tracked); the `.env.example` beside it lists the variable names. Host scripts read `/etc/homelab/secrets.env`, whose names are in [`secrets.env.example`](_host/etc/homelab/secrets.env.example).
-
-</details>
-
-### What this copy leaves out
-
-The live repo is private, and this copy differs from it in three ways:
-
-- **Services removed.** A few services, a public Funnel endpoint and their watchdogs and timers are not here, nor are scripts that reach into other personal machines. Where a kept script checked those services, the checks were removed and the script re-validated.
-- **Values replaced.** LAN addresses are `192.168.1.x` (the Pi is `192.168.1.10`), tailnet addresses `100.64.0.x`, the tailnet `example-tailnet.ts.net` and the account `pi`. Device IDs, MAC addresses and a session ID are placeholders.
-- **Private documents condensed.** The runbooks, the operator's charter and its journal stay private; the files in [`docs/`](docs) are public versions.
+- **One list of what is backed up.** [`backups.conf`](_host/etc/homelab/backups.conf) is read by the backup engine, the restore drill and the health check. A set you add there is written, verified, drilled and watched without touching a script.
+- **The failure paths are tested.** The suite breaks things on purpose: a database that cannot be read, an archive that lost a member, a notifier endpoint that is down, a settings file with a typo. See [How it is tested](#how-it-is-tested).
+- **Two resolvers, so DNS survives the server.** DHCP hands out this server first and the router second. The router asks this server first and a public resolver only when the server is silent. A reboot of the server is not an outage for the house. [The reasoning](docs/design-decisions.md#two-resolvers).
+- **Docker cannot open a port behind the firewall's back.** Docker publishes ports past the usual host firewall rules. `homelab-docker-guard` fills the one chain Docker reserves for the administrator, so published ports answer the home network and the tailnet and nothing else. [The reasoning](docs/design-decisions.md#the-docker-port-guard).
+- **Updates are automatic and come after the backup.** Images update at 05:30, after the verified 05:00 backup, and only once a release is three days old. [The reasoning](docs/design-decisions.md#updates).
+- **Optional parts are optional.** The tailnet, push notifications, the dead-man switch, the off-server mirror, Home Assistant and the AI operator are each one setting. With any of them off, the rest installs, checks and reports healthy. A test proves that for each one.
+- **Nothing depends on the machine.** No board, distribution, package manager, account name or home path is assumed. The scripts need bash, systemd, Docker with the compose plugin, and a few common tools that `homelab doctor` checks for. A single-board computer works; its temperature and throttling checks switch on only where the kernel offers them.
+- **An AI operator on call, under a written charter.** Optional and off by default. When it is on, an agent session is woken by alerts and once a day, and works inside a [charter](docs/operator-charter.md) that says what wakes it, what it does first, which lines a blanket yes does not move, and the one command that stops it. Every change it makes is a commit with a reason.
 
 ## Quickstart
 
-Run the checks CI runs. Nothing here touches a live system:
+### 1. Try it without a server
 
-```bash
-git clone https://github.com/gallowforge/homelab.git && cd homelab
+Needs bash, git, sqlite3, jq, tar, openssl and python3. Nothing is installed and nothing outside a temporary directory is touched.
 
-# parse and validate the backup list
-HOMELAB_BACKUP_CONF=_host/etc/homelab/backups.conf bash _host/usr/local/sbin/homelab-backup --check-config
-
-# the stubbed tests for the notifier and the network probe (they reach no Docker, curl or ntfy)
-d=$(mktemp -d) && mkdir -p "$d/bin" && cp _host/watchdog-tests.sh "$d/run-tests.sh"
-cp _host/usr/local/bin/*.sh _host/usr/local/bin/homelab-netprobe "$d/bin/"
-TEST_TMP="$d/tmp" bash "$d/run-tests.sh"          # RESULT: 43 passed, 0 failed
-
-# replay the README demos: the real scripts in a bubblewrap sandbox on synthetic data
-scripts/readme-demo.sh
+```console
+$ git clone https://github.com/gallowforge/homelab && cd homelab
+$ make demo
 ```
 
-To adapt it to your own Pi (Raspberry Pi OS Lite 64-bit, Docker CE with Compose, Tailscale), clone it to `~/docker` and replace the placeholders `192.168.1.x`, `100.64.0.x`, `example-tailnet.ts.net` and the user `pi`. Every compose file reads its time zone from `TZ`, a tz database name such as `Europe/Berlin`, and falls back to `UTC` when it is unset: put `TZ=...` in each stack's `.env`. The host timers run on the system time zone (`sudo timedatectl set-timezone <zone>`). Then:
+`make demo` builds a throwaway server in a temporary directory and runs the real scripts in it: the sessions shown above, ending with
 
-```bash
-for f in */.env.example; do install -m 600 "$f" "${f%.example}"; done   # then fill in each .env
-sudo install -D -m 600 _host/etc/homelab/secrets.env.example /etc/homelab/secrets.env
-
-sudo _host/install.sh               # diff: on a fresh host every entry shows as MISSING
-sudo _host/install.sh --apply       # install the host files (commit first: it refuses a dirty _host/)
-sudo _host/install.sh --bootstrap   # Docker network 'proxy', enable every timer
-
-(cd adguard && docker compose up -d)   # DNS first, then the other stacks, Uptime Kuma last
-sudo homelab-backup && sudo homelab-health.sh --dry-run   # must end with 'all healthy'
+```console
+RESULT: 6 sessions on synthetic data, nothing outside /tmp touched
 ```
 
-Every later change follows one path: edit the file in the repo (host files under `_host/`), `git commit` (the [pre-commit hook](_host/git-hooks/pre-commit) blocks known secret patterns), `sudo _host/install.sh --apply`, then check it from a client's side until `sudo homelab-health.sh --dry-run` ends with `all healthy` and `sudo _host/install.sh` with `RESULT: no drift`.
+`make verify` runs the static checks and the whole test suite the same way.
 
-## Quality
+### 2. On a server
 
-Every push and pull request runs [`validate.yml`](.github/workflows/validate.yml), and each step runs the same way on a workstation.
+Needs a Linux server with systemd, Docker with the compose plugin, git, sqlite3, jq, curl and rsync. This path starts three stacks and ends with a verified backup and a passing restore drill of both data services. It is the path the CI job `e2e` walks on a fresh machine for every commit ([`ci/e2e/`](ci/e2e)).
 
-| Check | What it covers |
-| --- | --- |
-| `bash -n` and `shellcheck --severity=error` | All 18 shell scripts, found by shebang, since most host scripts have no extension |
-| `python -m py_compile` | All 5 Python files |
-| YAML parse | All 14 YAML files: the 9 compose files, the 4 Home Assistant files and the CI workflow; HA's `!include` and `!secret` tags are read as opaque values |
-| `homelab-backup --check-config` | The backup list: 9 sets, every key and path validated |
-| Stubbed tests | 43 checks of the notifier and the network probe behind three layers of stubs; a run must end with zero real calls |
-| gitleaks | The full git history, on every push |
+**Clone it** where it will live, owned by the account that will operate it:
 
-The README images are rebuilt from the same evidence: [`scripts/readme-demo.sh`](scripts/readme-demo.sh) runs the backup engine, the restore drill, `install.sh` and the alert path in a sandbox, and [`scripts/readme-visuals.sh`](scripts/readme-visuals.sh) renders that output as glass. Secrets and how to report one: [SECURITY.md](SECURITY.md).
+```console
+$ sudo install -d -o "$USER" -g "$(id -gn)" /srv/homelab
+$ git clone https://github.com/gallowforge/homelab /srv/homelab && cd /srv/homelab
+```
 
-## FAQ
+**Write the one settings file.** Start from the example and change what is yours:
 
-<details>
-<summary><b>Can I run this on my own Pi?</b></summary>
-<br />
-Yes, as a starting point. It is a working configuration rather than an installer: replace the placeholders, fill in the <code>.env</code> files and follow the <a href="#quickstart">Quickstart</a>. The rebuild in <a href="docs/backups-and-restore.md#rebuilding-a-dead-pi">docs/backups-and-restore.md</a> is the same path from bare hardware.
-</details>
+```console
+$ sudo install -D -m 0640 -g "$(id -gn)" homelab.conf.example /etc/homelab/homelab.conf
+$ sudoedit /etc/homelab/homelab.conf
+```
 
-<details>
-<summary><b>Why give an AI session root on the house server?</b></summary>
-<br />
-Because nobody is awake to answer a prompt at 3 a.m., and the failures worth an agent are the ones no rule predicted. Its limits come from elsewhere: a written charter with lines it does not cross, systemd, git for every change, and the same alert path the owner sees. The every-minute layer stays plain machinery, and one command stops the agent. See <a href="docs/ai-operator.md">docs/ai-operator.md</a>.
-</details>
+For a first run without a tailnet or a notification service, these lines are enough (use your own account, name and addresses):
 
-<details>
-<summary><b>Why is there no fallback DNS server?</b></summary>
-<br />
-One was tried. Apple devices race every configured resolver, the public one answered "no such name" for the Pi, and that answer often won, so every local link broke. The single point of failure is managed in place instead. See <a href="docs/design-decisions.md#no-fallback-dns-on-purpose">No fallback DNS, on purpose</a>.
-</details>
+```ini
+HOMELAB_OPERATOR=alex
+HOMELAB_STACKS="caddy vaultwarden couchdb"
+HOMELAB_DOMAIN=homelab.example.com
+HOMELAB_TLS=internal
+HOMELAB_LAN_IP=192.0.2.10
+HOMELAB_LAN_SUBNET=192.0.2.0/24
+HOMELAB_DNS_FALLBACK=
+HOMELAB_TAILNET=off
+HOMELAB_TAILNET_IP=
+HOMELAB_NOTIFY=off
+HOMELAB_NOTIFY_URL=
+HOMELAB_HEARTBEAT_URL=
+HOMELAB_MIRRORS=
+```
 
-<details>
-<summary><b>What happens when the Pi dies?</b></summary>
-<br />
-First aid is to point the router's DHCP at a public resolver until AdGuard is back. The Pi is then rebuilt from the newest archives on the PC, about 2 to 3 hours of work. The backup sets can lose up to about 26 hours; the personal vault loses nothing, because its other copies refill the new Pi. If the PC is gone too, the MacBook holds every set except <code>secrets</code>, <code>syncthing</code> and <code>dockge</code>.
-</details>
+**Install the host files.** The first command creates the state directories and the Docker network, the second installs every script and unit and enables the timers:
 
-<details>
-<summary><b>Why systemd timers and no cron?</b></summary>
-<br />
-A unit can carry <code>OnFailure=homelab-failure@%n.service</code>, so a failed job becomes one push quoting its own log lines, and its next success sends the all-clear. Each run gets its own journal entry, and the daily jobs catch up after downtime with <code>Persistent=true</code>.
-</details>
+```console
+$ sudo ./_host/install.sh --bootstrap | tail -n 1
+RESULT: bootstrap complete
+$ sudo ./_host/install.sh --apply | grep ENABLED
+ENABLED homelab-backup.timer (and started)
+ENABLED homelab-restore-drill.timer (and started)
+ENABLED homelab-health.timer (and started)
+ENABLED homelab-netprobe.timer (and started)
+ENABLED homelab-docker-guard.service (and started)
+$ sudo ./_host/install.sh | tail -n 1
+RESULT: no drift
+$ homelab doctor
+WARN  HOMELAB_NOTIFY=off: alerts reach the journal only
+WARN  HOMELAB_HEARTBEAT_URL is empty: nothing outside notices if this server dies
+WARN  HOMELAB_MIRRORS is empty: no copy of the backups leaves this server by itself
+host  x86_64, Example Linux 1, 4 CPU threads, 31 GB memory
+stack caddy vaultwarden couchdb
+parts tls: internal | tailnet: off | notify: off | heartbeat: off | mirrors: off | guard: on | agent: off
+RESULT: settings OK, 3 warning(s)
+```
 
-## Contributing
+The warnings name the optional parts that are off. The `host` line describes your machine; this one is the test suite's stand-in.
 
-Issues and pull requests are welcome, especially a check that would have caught one of the [past failures](docs/past-failures.md) earlier; run the [Quickstart](#quickstart) checks first, keep every value a placeholder, and send a committed secret to the address in [SECURITY.md](SECURITY.md), not to an issue.
+**Give each stack its secrets**, then start them:
 
-## Licence
+```console
+$ (umask 077; printf 'COUCHDB_USER=admin\nCOUCHDB_PASSWORD=%s\n' "$(openssl rand -hex 16)" > couchdb/.env)
+$ (umask 077; printf 'DOMAIN=https://homelab.example.com:8452\n' > vaultwarden/.env)
+$ homelab up
+== caddy
+== vaultwarden
+== couchdb
+```
 
-[MIT](LICENSE). Built and run by Ali Husain.
+`homelab up` needs an account that may talk to Docker. Run it with `sudo` if yours may not.
+
+**Take the first backup and restore it:**
+
+```console
+$ sudo homelab-backup
+homelab-backup 20261223_234705: 4 sets -> /var/backups/homelab
+ok   couchdb: couchdb_20261223_234705.tar.gz 4.0K, 6 members, pruned 0
+ok   vaultwarden: vaultwarden_20261223_234705.tar.gz 12K, 2 members, users=2, quick_check ok, pruned 0
+ok   platform: platform_20261223_234705.tar.gz 124K, 50 members from 9 paths, pruned 0
+ok   secrets: secrets_20261223_234705.tar.gz 4.0K, 5 members from 5 paths, pruned 0
+backup run OK: 4 sets in 0s
+$ sudo homelab-restore-drill
+PASS couchdb (0h old): 3 files restored, required members present
+PASS vaultwarden (0h old): integrity_check ok, users=2 (live now 2), rsa_key.pem identical to live
+PASS platform (0h old): 36 files identical to live, git bundle clones at c291203 (57 files, 0 commits behind live)
+PASS secrets (0h old): 4 files identical to live
+restore drill: 4 passed, 0 failed in 0s (restored copies deleted)
+```
+
+This output is from the same steps on the synthetic data the test suite uses. Your sizes, counts and times will differ. The shape will not: four `ok` lines and four `PASS` lines. The timers run the same two programs through their units, nightly and weekly.
+
+**See the whole picture** without sending anything:
+
+```console
+$ sudo homelab-health --dry-run
+  mirror: off (HOMELAB_MIRRORS is empty and nothing pulls): the archives exist on this disk only
+all healthy (17 categories checked)
+```
+
+From here: add the other stacks to `HOMELAB_STACKS` and run `homelab up` again, switch on alerts (`HOMELAB_NOTIFY`), and give the backups a second home (`HOMELAB_MIRRORS`). Each stack's compose file starts with what its first start needs. Restoring for real is a runbook: [docs/backups-and-restore.md](docs/backups-and-restore.md#restoring).
+
+## Make it yours
+
+Adding a service is four small steps, and none of them edits a script. The example adds a wiki that keeps its pages in `wiki/data`.
+
+1. **The stack.** Create `wiki/docker-compose.yml` with a `container_name`. Put it on the `proxy` network without a host port, and add `wiki` to `HOMELAB_STACKS`. From then on the health check expects its container to exist, run and stay healthy.
+2. **The front door.** In [`caddy/Caddyfile`](caddy/Caddyfile) add a line `# site 8460 wiki` and a site block for that port, and publish the port in [`caddy/docker-compose.yml`](caddy/docker-compose.yml). The health check then tests the certificate on that port as well.
+3. **The backup set.** Add a section to [`backups.conf`](_host/etc/homelab/backups.conf):
+
+   ```ini
+   [wiki]
+   type = dir
+   stack = wiki
+   keep = 14
+   root = {repo}/wiki
+   include = data
+   require = ^data/
+   expect = data/home.md:^# Home
+   ```
+
+   Commit, then `sudo ./_host/install.sh --apply`. The nightly run writes and verifies the set, the weekly drill restores it and looks for the `expect` line, and the health check alerts when it has not been verified for 48 hours.
+4. **The probe and the alert.** Add a monitor for `https://<your name>:8460` in Uptime Kuma; its database is itself a backup set. For anything a probe cannot see, add a file to [`checks/`](_host/usr/local/lib/homelab/checks) that calls `problem <category> <priority> <text>`, and list it in [`_host/MANIFEST`](_host/MANIFEST).
+
+Both guides have the details: [Adding a set](docs/backups-and-restore.md#adding-a-set) and [Adding a check](docs/monitoring-and-alerts.md#adding-a-check).
+
+## How it is tested
+
+One command runs everything that can run without a server: `make verify`.
+
+| Suite | Count | Command |
+| --- | --- | --- |
+| Settings file: parsing, validation, missing and unknown keys | 43 checks | `tests/run.sh settings` |
+| Backup engine: write, verify, prune never the newest three, a failed set keeps everything | 100 checks | `tests/run.sh backup` |
+| Restore drill: pass and fail paths for every set type | 57 checks | `tests/run.sh restore-drill` |
+| Notifier: ntfy and webhook, de-duplication, retries, all-clear rules | 74 checks | `tests/run.sh notify` |
+| Health check: aggregation, one push per category, state | 59 checks | `tests/run.sh health` |
+| Health check: services, certificates, resolvers, guards | 40 checks | `tests/run.sh health-services` |
+| Optional parts: each one off, the rest installs and reports healthy | 44 checks | `tests/run.sh optional-parts` |
+| Install and drift: every state, `--apply` refusing uncommitted files | 101 checks | `tests/run.sh install` |
+| Watchdogs: unit failure alerts, heartbeat, mirror push, certificate renewal, port guard, operator wake-up | 142 checks | `tests/run.sh watchdogs` |
+| End to end against stand-ins: the eight CI steps from settings to drift | 36 checks | `tests/run.sh e2e` |
+| Static checks: shellcheck on 63 scripts, 7 compose files, 20 units, YAML, the workflow, the Caddyfile, a secret scan of the history | 9 groups | `make lint` |
+
+```console
+$ make verify
+...
+RESULT: static checks passed
+...
+RESULT: 696 checks in 10 files, all passed
+```
+
+The suite never touches the machine it runs on. Every script is started against a temporary directory that stands in for `/`, with a `PATH` that holds only stand-ins for `docker`, `curl`, `systemctl` and the other commands that would reach outside. The stand-in `systemctl` really runs the installed unit files, so the chain from a failed unit to its one alert is exercised as systemd would run it.
+
+What stand-ins cannot prove, CI adds on a fresh hosted machine for every commit ([`.github/workflows/ci.yml`](.github/workflows/ci.yml), job `e2e`): install from scratch, start real Caddy, Vaultwarden and CouchDB containers, back them up through the real units, pass the drill, then remove the vault's signing key and require exactly one alert at a local endpoint, and exactly one all-clear after the repair.
+
+## Limits
+
+- **It is one server.** No clustering, no high availability. The second resolver covers DNS while the server is down; everything else waits for it.
+- **Backups stay on the server until you say where they go.** `HOMELAB_MIRRORS` pushes them to machines you name over SSH. There is no cloud or off-site target built in, and the `secrets` set never travels by itself.
+- **The port guard writes IPv4 rules with `iptables`** into Docker's `DOCKER-USER` chain. It does not cover IPv6, and it does not apply to a Docker that is set up without that chain.
+- **The CI run uses three stacks.** AdGuard Home, Uptime Kuma, Watchtower and Home Assistant are parsed and linted, and their checks are tested against stand-ins, but no real container of theirs is started in CI.
+- **The restore drill proves an archive is usable, not that an application starts from it.** It restores into RAM and inspects the copy. Starting a second instance of each app is not attempted.
+- **Uptime Kuma's monitors are set up in its own interface.** This copy ships no monitor list; the monitors you create are backed up with its database.
+- **Images follow `latest`.** That is a decision, with a backup before each update and a delay of three days. It still means an upstream release can break a service overnight.
+- **The AI operator is a design and a set of hooks**, not a product. It works with an agent program you choose and trust with your server, and it is off by default.
+
+## What this copy leaves out
+
+The server this comes from runs more than this copy shows. Left out: its media and personal-app stacks, the household's own Home Assistant configuration (the one here is a small example with invented entities), every site value, and the private operations history. Every address, name and URL in this repository is invented.
+
+## Security, changelog, licence
+
+- [SECURITY.md](SECURITY.md): what is exposed, how secrets are kept out of git and out of travelling backups, and how to report a problem.
+- [CHANGELOG.md](CHANGELOG.md): what changed in 2.0.0, and what someone coming from 1.0.1 has to do.
+- [MIT](LICENSE).
+
+Made by [Ali Husain](https://gallowforge.github.io).

@@ -1,0 +1,10 @@
+$ ./_host/install.sh | tail -n 1
+RESULT: no drift
+$ homelab-backup | tail -n 1
+backup run OK: 7 sets in 1s
+$ homelab-restore-drill | grep -E 'couchdb|kuma|drill'
+PASS couchdb (0h old): 3 files restored, required members present
+PASS kuma (0h old): integrity_check ok, monitor=4 (live now 4)
+restore drill: 7 passed, 0 failed in 0s (restored copies deleted)
+$ homelab-health | tail -n 1
+all healthy (17 categories checked)

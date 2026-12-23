@@ -1,105 +1,139 @@
 # Design decisions
 
-Why the Pi is built the way it is. Each section names the constraint, the choice and what it costs. The goals these choices serve, in priority order, are in the [README](../README.md#how-it-works), in the section that opens under the table.
+Each section says what was decided, why, and what it costs. Where a decision came out of something that went wrong, [past-failures.md](past-failures.md) has the story.
 
-## Tailscale instead of port forwarding
-The ISP puts the house behind CGNAT and gives no IPv6, so port forwarding is not an
-option. Tailscale gives every device a WireGuard path to the Pi from anywhere. Caddy serves
-the tailnet's own certificate (`tailscale cert`, renewed weekly, Caddy reloaded with
-`--force` because the config text never changes on renewal).
+## One settings file
 
-At home the same links work without Tailscale. AdGuard rewrites the Pi's tailnet name to its
-LAN address, and the certificate is valid for that name. One set of bookmarks works
-everywhere.
+Everything that differs between two houses is in `/etc/homelab/homelab.conf`: the server's name, the operator account, the DNS name, the addresses, which stacks run, where alerts go. [`homelab.conf.example`](../homelab.conf.example) documents every key with invented values.
 
-## A small, fixed public surface
-Nothing on the router is forwarded. The live Pi publishes exactly one name to the internet
-through Tailscale Funnel, for a service that is not part of this copy. The rule is written
-down: no new public names, no new open ports.
+- **It is parsed, never executed.** `KEY=value`, one per line. A typo cannot run a command, and a key nothing reads is reported by `homelab doctor`.
+- **It is also Docker's env file.** `homelab compose <stack> ...` is `docker compose --env-file /etc/homelab/homelab.conf`. A compose file started without it stops with a sentence that names the settings file, because every site value in it is written as `${HOMELAB_TZ:?...}`.
+- **Nothing tracked holds a site value.** Unit files carry two tokens, `@@OPERATOR@@` and `@@REPO@@`, that the installer fills in. The backup list uses `{repo}`, `{backup_dir}`, `{operator}` and `{operator_home}`. A static check in CI fails the build if a private address, a home path or a real tailnet name appears in any tracked file.
+- **A missing setting is a sentence, not a stack trace.** Every script loads the file through one library and names the keys it needs. A missing or wrong one ends the script with exit code 78 and a line such as `HOMELAB_NOTIFY has an unexpected value 'pigeon' in /etc/homelab/homelab.conf (see homelab.conf.example)`.
 
-Plaintext ports were closed when Caddy took over: Vaultwarden `:8222`, Uptime Kuma
-`:3001`, Dockge `:5001` and CouchDB `:5984` have no host port at all. AdGuard's and
-Syncthing's admin UIs still listen for Caddy but ufw denies them to the LAN.
+Each stack's own passwords are not in this file. They stay in a `.env` next to the compose file, mode 600, never tracked.
 
-## Closing Docker's ufw bypass
-Docker publishes ports with DNAT in the FORWARD chain, so ufw's INPUT rules never see that
-traffic. A port that looks firewalled is open. [`_host/etc/ufw/after.rules`](../_host/etc/ufw/after.rules)
-fills the `DOCKER-USER` chain at every ufw reload: new connections that arrive on `eth0`
-from outside the LAN are dropped. The LAN, the tailnet and container-to-container traffic
-are untouched.
+**Cost:** one more file to keep safe. It holds the notifier endpoint, so it is mode 640 and it is part of the `secrets` backup set.
 
-Containers reaching the host are limited too. ufw admits only DNS and three host-network
-ports (AdGuard UI, Home Assistant, Syncthing GUI) from Docker networks. Anything else a
-container tries shows up as a `[UFW BLOCK]` line.
+## Two resolvers
 
-## No fallback DNS, on purpose
-The router hands out the Pi as the only resolver and redirects queries for any other
-resolver to it. That makes the Pi a single point of failure for house DNS, and it is a
-deliberate choice. A second resolver was tried: Apple devices raced both, got NXDOMAIN for
-the tailnet name from the public one, and lost every local link.
+A server that is the house's only DNS resolver turns every reboot into "the internet is down". The obvious fix, handing out a public resolver as the second DNS server, breaks something else: many devices ask all their resolvers at once, the public one says a private name does not exist, and that answer often wins. Local names then fail at random.
 
-The risk is managed instead of spread:
-- AdGuard uses parallel DoH upstreams with fallback servers given by IP.
-- AdGuard and Vaultwarden run with `oom_score_adj: -500`.
-- Uptime Kuma queries DNS every 60 s, and the health check sends an urgent push if
-  `127.0.0.1:53` stops answering.
-- Watchtower recreates one container at a time, so an AdGuard update costs about 2 s of
-  DNS.
+The arrangement here avoids both:
+
+1. DHCP hands out two resolvers: **this server first, the router second**.
+2. The router's own forwarder is set to **ask this server first** and a public resolver only when this server does not answer.
+
+While the server is up, both paths end at the same resolver, so filtering and local names are the same whichever one a device asks. While the server is down, the router still answers from the public resolver: no filtering and no local names, but the house is online.
+
+`HOMELAB_DNS_FALLBACK` is the router's address. The health check asks both resolvers for the server's own name every day and alerts when the second one is silent or when the two disagree, which is what a router that lost its forwarder setting looks like. Leave the setting empty if this server is your only resolver; the checks for the second one then switch off.
+
+**Cost:** during an outage of the server, devices see unfiltered DNS. The router must be able to forward to a chosen resolver first, which most can.
+
+## One name, one TLS port per app
+
+The front door is Caddy. Every app is reached as `https://<HOMELAB_DOMAIN>:<port>`, one port per app, and nothing else is published for it.
+
+- **One name** means one certificate, from one of three sources (`HOMELAB_TLS`): `tailscale` (issued for the machine's tailnet name and renewed weekly by a timer), `files` (you supply the pair), or `internal` (Caddy's own local authority, for a setup with no tailnet and no public name).
+- **Ports instead of subdomains** because a tailnet gives a machine exactly one name, and because a port needs no DNS work at all.
+- **Apps have no host port.** Vaultwarden, CouchDB and Uptime Kuma sit on a Docker network that only the front door shares. A published port would offer them in cleartext to the whole network, next to the TLS one.
+- **The Caddyfile is also the list the health check reads.** Each site is introduced by a line `# site <port> <stack>`. The daily check tests the certificate on that port while the stack is switched on, and a static check fails when the Caddyfile and the published ports disagree.
+
+A renewed certificate is not served until Caddy loads it, and Caddy ignores a reload when its configuration text did not change. `homelab-cert-renew` therefore forces the reload, and the health check compares the certificate on disk with the one actually served.
+
+**Cost:** links carry a port number. Password managers and bookmarks do not mind; people reading a link aloud do.
+
+## The Docker port guard
+
+Docker publishes a port by rewriting the packet's destination before the host firewall's usual input rules see it. A firewall set to "allow only the home network" does not apply to a published port. This surprises nearly everyone once.
+
+Docker reserves one chain for the administrator, `DOCKER-USER`, which it consults first and never empties. `homelab-docker-guard` writes four rules at the top of it:
+
+```
+replies to connections already open                         pass
+anything that did not arrive on the LAN interface
+  (other containers, the tailnet, loopback)                 pass
+new connections from the home network                       pass
+any other new connection on the LAN interface               DROP
+```
+
+It works with any firewall front end, because it does not go through one. It removes only rules it tagged itself. A service starts it after Docker, and the daily health check alerts if the rules are gone. `homelab-docker-guard plan` prints the rules without touching anything.
+
+**Cost:** IPv4 only, and it relies on the `DOCKER-USER` chain. Set `HOMELAB_DOCKER_GUARD=off` if you handle this another way.
+
+## Remote access through a tailnet, not port forwarding
+
+Optional (`HOMELAB_TAILNET`). The server joins a private overlay network and phones and laptops reach it there. Nothing is forwarded on the router and no service gets a public name.
+
+- A forwarded port is reachable by the whole internet and has to be defended against it. A tailnet address is reachable by your own devices.
+- It works behind carrier-grade NAT, where port forwarding cannot.
+- The certificate for the machine's tailnet name comes from the same client.
+
+With the tailnet off, nothing in this repository needs it: use `HOMELAB_TLS=internal` or `files`, and the tailnet checks switch off.
+
+**Cost:** a dependency on the tailnet's coordination service for new connections and for certificate renewal. The health check watches the client's state and the expiry of the machine's key.
 
 ## Backups are verified before anything is pruned
-A backup engine that deletes old archives after writing a broken new one is worse than no
-engine. [`homelab-backup`](../_host/usr/local/sbin/homelab-backup) reads one list,
-[`backups.conf`](../_host/etc/homelab/backups.conf). It takes SQLite copies with the online
-backup API, runs `PRAGMA quick_check`, checks a row count and checks that the required
-members are in the finished archive. Only then does it prune older archives, and it never
-prunes the newest three. A failed set keeps everything it had and sends one push.
 
-`forbid` rules fail any set that would carry a `.env` or key file to the laptop. Details:
-[docs/backups-and-restore.md](backups-and-restore.md).
+The dangerous moment in a backup job is the cleanup. A job that deletes old archives after writing a new one will, on the day the new one is empty, delete the good ones.
 
-## The repo is the source of truth, and drift is checked
-Host files live under [`_host/`](../_host) at their live paths.
-[`MANIFEST`](../_host/MANIFEST) lists each one with its mode, owner and what to do after a
-change. [`install.sh`](../_host/install.sh) has four modes:
+So the engine never trusts its own exit code:
 
-- **diff** (default): compares every entry with the live system and ends with
-  `RESULT: no drift` or a list of differences.
-- **`--apply`**: installs with `install(1)` and keeps the old file. It refuses to run while
-  `_host/` has uncommitted changes, so the repo always says what is installed.
-- **`--pull`**: copies a file that a tool rewrote (ufw rewrites `user.rules`) back into the repo.
-- **`--bootstrap`**: on a rebuilt host, creates the Docker `proxy` network and enables every
-  timer in the MANIFEST.
+- After writing an archive it reads the archive back and requires the members the set must contain (`require`), and none it must not (`forbid`).
+- A SQLite database is copied with the online backup interface and then checked. If a table that had rows last time has none now, the set fails.
+- Only then is anything pruned, and the newest three archives of a set are never pruned, whatever their age.
+- A set that fails writes nothing, prunes nothing and keeps every older archive. The other sets still run.
 
-It also reports files in homelab locations that the MANIFEST does not know, and timers that
-are installed but not enabled. The daily health check runs the same comparison, so drift
-becomes a push instead of a surprise. A pre-commit hook refuses commits that look like they
-contain a secret.
+The weekly drill then restores what was written. Details: [backups-and-restore.md](backups-and-restore.md).
 
-## Updates in tiers, after the backup
-Watchtower is the only updater. It runs at 05:30, after the verified 05:00 backup, only
-for containers labelled for it. It applies an image only once that image is more than
-3 days old, one container at a time, waiting for each to become healthy. Image tags track
-major lines (`caddy:2`, `couchdb:3.5`), so a new major version never arrives by itself.
+**Cost:** each run reads every archive it writes, so a run takes about twice as long as an unverified one.
 
-Vaultwarden is the exception: it publishes only `:latest`. The health check reads its
-GitHub releases and warns the first morning a new major version appears, before the
-cooldown ends.
+## The repository says what is installed
 
-A container can be excluded by name. The live Pi does this for a Tailscale sidecar whose
-restart withdraws a public DNS name for up to 18 minutes.
+Host files are easy to edit in place and forget. Here every script, unit and config file the server needs is in [`_host/`](../_host), at the path it has on the server, and listed in [`_host/MANIFEST`](../_host/MANIFEST) with its mode and owner.
 
-## Written for a flash stick
-The root disk is a USB flash stick that loses recent writes on an abrupt reset. So:
+- `_host/install.sh` compares each entry with the live file and prints the difference. Its last line is `RESULT: no drift` or `RESULT: DRIFT (see above)`.
+- `--apply` installs repository to server, and refuses while `_host/` has uncommitted changes, so what is installed is always something a commit describes. The replaced file is saved.
+- `--pull` goes the other way, for a file a tool rewrote on the server.
+- Files are copied, never symlinked: root must not run files that live in a directory a user can write to.
+- A homelab file on the server that the MANIFEST does not list is reported as `UNTRACKED`, an installed unit that is not enabled as `DISABLED`, a file whose optional part was switched off as `STALE`.
+- The installer never restarts a service. It prints the follow-up for a person to run.
 
-- Scratch data and high-frequency state live in RAM: `/run`, `/dev/shm`, zram swap.
-- The journal is capped, and chatty units log at `notice`.
-- The health check alerts on more than 20 GiB/day of writes and on the USB link
-  dropping to USB 2 speed.
-- The hardware watchdog is deliberately not armed. A watchdog reset is an abrupt reset,
-  and that costs data here.
+The daily health check runs the comparison and alerts on drift, and on uncommitted changes in the checkout.
+
+**Cost:** a change is two steps, commit then apply. That is the point.
+
+## Updates
+
+Images follow their `latest` tag and update automatically. The policy has three parts:
+
+1. **After the backup.** The updater runs at 05:30. The verified backup ran at 05:00. An update that damages data is one restore away.
+2. **Not on release day.** An image is applied only once it is three days old, which lets a broken release be withdrawn upstream first.
+3. **A warning before a major version.** The health check asks the upstream project for the vault's latest release and alerts on the first morning a new major version exists, before the delay lets it through. To hold a version, pin the image tag in the compose file.
+
+The alternative, pinning every version and updating by hand, is safer on any single day and worse over a year: a home server that waits for attention runs old software.
+
+**Cost:** an upstream release can still break a service overnight. The resolver's update is a DNS gap of a few seconds for the house, covered by the second resolver.
+
+## Optional parts are switched off, not removed
+
+Six parts are optional: the tailnet, push notifications, the dead-man switch, the off-server mirror, Home Assistant and the AI operator. Each is one setting.
+
+Switching a part off does three things, and the tests check all three for every part:
+
+- its units are not installed (the MANIFEST marks them, and the installer prints `SKIP`),
+- its health checks do not run,
+- nothing else fails or warns because it is missing. The one exception is deliberate: `homelab doctor` says that no copy of the backups leaves the server.
 
 ## One switch for planned work
-`sudo touch /run/homelab/maintenance` before stopping containers. While the flag exists,
-the AdGuard pin and the network probe skip their runs, alerts do not wake the caretaker,
-and the heartbeat gate ignores Uptime Kuma's state. `/run` is emptied at boot, so a
-forgotten flag cannot outlive a reboot.
+
+`sudo homelab maintenance on` creates a flag in `/run`. While it exists, the heartbeat does not hold back its ping because the prober is restarting, the network probe records nothing, and alerts do not wake the operator. The flag disappears at the next boot, and the health check alerts when it has been left on for more than twelve hours.
+
+Alerts to a person are not silenced by it. Planned work that breaks something should still say so.
+
+## What is deliberately not here
+
+- **No orchestrator.** One server, compose files, systemd timers. The moving parts are the ones already on every Linux server.
+- **No metrics stack.** The questions this setup needs answered are yes-or-no questions: did the backup verify, does the copy restore, is the certificate fresh. A daily check answers them with less to maintain than a dashboard.
+- **No cloud backup target.** Copies go to machines you name. Adding one of your own is a line in the settings file and an SSH key.
+- **No hardware tuning.** Kernel settings, swap, fan curves and firmware are the business of the machine, not of this repository. Checks that depend on hardware, such as temperature and throttling, read what the kernel offers and stay quiet where it offers nothing.

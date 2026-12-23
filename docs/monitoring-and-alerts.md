@@ -1,154 +1,161 @@
 # Monitoring and alerts
 
-Everything ends as a push on one phone, through ntfy.sh. The design goal is that one
-incident is one push, and that silence means healthy, not broken.
+The goal is a phone that stays quiet when things are fine, says one thing when something breaks, and says one more thing when it is fixed. Everything here follows from that.
 
 ## Layers
 
-| Layer | Watches | Speed |
-|---|---|---|
-| systemd and Docker restart policies | a process that exits | seconds |
-| Uptime Kuma, 13 monitors | does each endpoint answer (HTTP, DNS, TCP, the tailnet TLS path) | 60 s, alerts after 3 failed checks |
-| `homelab-health` | what an endpoint check cannot see | daily, 07:30 |
-| `homelab-failure@` | any homelab unit that fails | when it fails |
-| healthchecks.io | the Pi itself: dead, hung, offline, or its monitors broken | 5 min pings, alerts after 20 min |
-| the caretaker session | causes, and the gaps that let a failure through | woken by alerts and a daily tick |
+Each layer watches what the one before it cannot see.
 
-## One notifier, deduplicated
+| Layer | Runs | Catches |
+| --- | --- | --- |
+| Uptime Kuma, the prober | all the time | an endpoint that stopped answering |
+| `homelab-health` | daily, 07:30 | what a prober cannot see: an unverified backup, no copy off the server, a crash-looping container, a stale certificate, resolvers that disagree, a file edited by hand |
+| `homelab-failure@.service` | when a unit fails | a backup, drill, push or renewal that exited with an error |
+| `homelab-heartbeat` | every 5 minutes | the server itself being down, or its own watchers being broken. An outside service alerts when the pings stop |
+| `homelab-netprobe` | every 2 minutes | nothing by itself. It keeps the evidence for "is it the server, the home network or the provider?" |
 
-ntfy.sh allows 250 messages a day per public IP, for everything together. A watchdog that
-pushed every 10 minutes through a long outage would use that up and silence every other
-alert. So every source goes through [`homelab-notify.sh`](../_host/usr/local/bin/homelab-notify.sh):
+All of them reach a person through one program.
 
-- `--key K --every H` sends at most one push per key every H hours. `--every 0` sends once
-  until resolved.
-- `--resolve K` sends the all-clear, but only if an alert for K actually reached the phone.
-  Healthy runs call it every time; with no open incident it writes nothing to disk.
-- A failed send is retried by a later call after 30 minutes, not on every call.
-- A lock per key, so two watchdogs firing in the same second send one push.
-- It always exits 0. A notification that cannot be sent must never break the job that was
-  reporting.
-- Every send is logged with its HTTP code. The topic never is; it lives in a root-only file.
+## One notifier
 
-A new alert at default priority or higher also wakes the caretaker session (see
-[ai-operator.md](ai-operator.md)).
+`homelab-notify` is the only place that knows where alerts go. `HOMELAB_NOTIFY` chooses:
+
+- `ntfy`: a POST to the topic URL in `HOMELAB_NOTIFY_URL`, on ntfy.sh or your own server, with title, priority and tags as headers.
+- `webhook`: a POST of one JSON object to `HOMELAB_NOTIFY_URL`. Anything that accepts a webhook can receive it: a chat service, an automation tool, your own script.
+
+  ```json
+  {"title": "homelab: backups", "message": "Backup set 'vaultwarden': last verified run 51h ago (limit 48h)",
+   "priority": "high", "key": "health-backups", "host": "homelab", "resolved": false}
+  ```
+
+  `priority` is one of `min`, `low`, `default`, `high`, `urgent`. `key` identifies the incident, and the all-clear for it arrives with the same `key` and `"resolved": true`.
+- `off`: nothing is sent. Every alert is still a line in the journal (`journalctl -t homelab-notify`).
+
+The rules, each covered by tests:
+
+- **One incident, one push.** An alert carries a key. The same key is sent again only after its repeat interval, as a reminder that the problem is still there.
+- **One all-clear, and only if you heard about the problem.** Healthy runs call `--resolve` every time. It sends something only when an alert for that key actually reached the endpoint. Silence means healthy.
+- **A failed send is retried, not hammered.** If the endpoint was down, the next call after 30 minutes tries again.
+- **It never breaks its caller.** A notifier that fails must not turn a successful backup into a failed one, so it always exits 0, also with a missing settings file.
+- **The endpoint never appears in a log or a process list.** It reaches curl on standard input.
+
+Why so strict: public notification services limit messages per day. A watchdog that pushes every ten minutes through a long outage uses the allowance up and silences every other alert. And a phone that buzzes all night gets muted.
 
 ## The daily health check
 
-[`homelab-health.sh`](../_host/usr/local/bin/homelab-health.sh) runs at 07:30, after the
-backup, the PC's pull and Watchtower. It sends one push per category, repeated at most every
-20 hours while the problem lasts, and one all-clear when it is gone. `--dry-run` prints what
-it would send and writes no state.
+`homelab-health` runs the files in `/usr/local/lib/homelab/checks` in name order. Problems are grouped into categories, and each category is one push with all its findings.
 
-| Category | Checks |
-|---|---|
-| backups | every set in `backups.conf` verified within its limit, its newest archive still there, the timer active |
-| mirror | a copy left the flash stick within 36 h (the PC's pull or the MacBook push) |
-| containers | every `container_name` in the compose files exists, runs, is not unhealthy, has not crash-restarted; no undeclared container is dead; no container holds a stale `docker.sock` |
-| memory | under 800 MB available, naming the biggest process |
-| storage | disk and inode use, `/boot/firmware` space, read-only root, ext4 error count, kernel USB and I/O events, the root disk's USB link speed, flash writes per day, an abrupt reset (no clean shutdown record) |
-| units | failed units, homelab timers inactive, the TV lighting services down |
-| reboot | a pending reboot older than 7 days, a new kernel or firmware waiting |
-| tls | the certificate on disk, and the one Caddy actually serves, valid for 14+ days and the same |
-| tailscale | backend running, node online, key expiry |
-| dns | AdGuard answers on `127.0.0.1:53` (urgent) |
-| power | throttling now or earlier this boot, temperature |
-| homeassistant | reachable through Caddy (400 means the proxy trust broke), banned IPs, the proxy and ban settings in `.storage/http` |
-| updates | a new Vaultwarden major release, a release not applied after 7 days, security updates unattended-upgrades missed, packages waiting 7 days |
-| updates-watchtower | Watchtower is still behind its newest release |
-| reminders | dated owner tasks from a small config file |
-| guards | directories whose mode 700 protects secret-bearing files below them; the network probe still writing samples |
-| config-drift | live host files differ from `_host/`, or the repo has uncommitted changes |
+| Category | Alerts when |
+| --- | --- |
+| `backups` | a set was never verified, not verified within its limit, or its newest archive is gone; the nightly timer is not active |
+| `mirror` | mirrors are configured and no copy left the server within the limit |
+| `containers` | Docker does not answer; a container of a switched-on stack is missing, stopped, unhealthy, or was restarted by a crash |
+| `memory` | less than 5% of memory, or less than 200 MB, is available |
+| `storage` | the root or backup file system is nearly full, out of inodes or read-only; the kernel logged disk or file system errors |
+| `thermal` | the hottest sensor is at 85 C or more; a board that reports throttling or under-voltage did so |
+| `units` | a unit is in the failed state; an installed timer is not active; the maintenance flag was left on |
+| `reboot` | a reboot has been pending for a week |
+| `tls` | the front door serves no certificate, one that expires within 14 days, or an older one than the file on disk |
+| `tailnet` | the tailnet client is not running or not online, or the machine's key expires within 14 days |
+| `dns` | this server's resolver does not answer; the second resolver does not answer; the two disagree |
+| `homeassistant` | it does not answer through the front door, stopped trusting the proxy, or banned an address |
+| `updates` | system updates waited a week; a new major version of the vault exists; a release is still not applied after a week |
+| `reminders` | a dated entry in `reminders.conf` is due within 14 days, or past |
+| `guards` | the settings file, the backup directory or a stack's `.env` became readable by others; the Docker port guard's rules are gone |
+| `config-drift` | a host file differs from the repository; the checkout has uncommitted changes |
+| `netprobe` | the network probe stopped writing samples |
 
-The live Pi has 21 categories and 77 alert conditions. This copy has 17 and 62. The rest
-check services that are not published here.
+Categories that belong to an optional part run only while that part is on. Checks that depend on hardware read what the kernel offers: the temperature check uses whatever thermal zones exist, and the throttling check runs only where the board's own tool is installed.
 
-Some checks exist because of a specific incident:
-- **Stale `docker.sock`.** After a dockerd restart, a container that bind-mounts the socket
-  keeps the deleted one. It stays "healthy" but cannot reach Docker. Watchtower missed its
-  run two mornings in a row before this check existed.
-- **Memory.** A leaking HyperHDR left 55 MB free. The Pi swapped to the flash stick and DNS
-  slowed for the whole house.
-- **Flash writes.** A bulk vault sync costs several times its size in writes. When the
-  Syncthing log shows a sync that explains the writes, the alert drops to low priority
-  instead of waking anyone.
-- **Home Assistant `.storage/http`.** Restoring an HA backup from before the proxy change
-  silently brings back the old trust settings, and the endpoint probe still sees 200.
+```console
+$ sudo homelab-health --dry-run    # check, print what would be sent, send nothing, write no state
+$ homelab-health --list            # the categories and the file each lives in
+```
 
-## Dead-man switch
+A dry run on a healthy server:
 
-Uptime Kuma runs on the Pi, so it cannot report the Pi's own death. A healthchecks.io check
-does: [`homelab-heartbeat.timer`](../_host/etc/systemd/system/homelab-heartbeat.timer) pings
-it every 5 minutes, and the check alerts by push and email after a 10-minute period plus
-10 minutes of grace.
+```console
+$ sudo homelab-health --dry-run
+  mirror: newest copy went to 'desktop.example.com' 0h ago
+all healthy (17 categories checked)
+```
 
-The ping URL is a secret, so it never appears in a process list or the journal. systemd reads
-it from a root-only file, and curl gets it on stdin as a config line, running as a throwaway
-`DynamicUser`.
+Lines that start with two spaces are notes: facts for the log, never alerts.
 
-Before every ping, a gate runs as root ([`homelab-heartbeat-gate`](../_host/usr/local/sbin/homelab-heartbeat-gate))
-and withholds the ping when:
-1. Uptime Kuma's container is not healthy. Skipped under the maintenance flag, when Kuma
-   may be recreated on purpose.
-2. The health check has not completed a real run for 29 hours. Each real run touches a
-   stamp file; dry runs do not.
+The exit code is 0 whenever the check ran, whatever it found, because findings are reported by push. A non-zero exit means the checker itself broke, and the failure unit reports that.
 
-So a healthchecks.io alert means one of three things: the Pi is down or offline, Kuma is
-broken, or the daily check stopped. The journal names which: a "withholding heartbeat"
-line, or no runs at all.
+### Reminders
 
-The heartbeat unit has no `OnFailure=` on purpose. healthchecks.io is the alert, and a local
-one would only double it.
+Some things expire and nothing watches them: a domain, a machine key, a paid plan. `/etc/homelab/reminders.conf` takes lines of `YYYY-MM-DD | what | what to do`. The health check alerts from 14 days before the date, and with high priority in the last three days and after it.
 
 ## Unit failures: one template
 
-Every homelab service has `OnFailure=homelab-failure@%n.service` in its `[Unit]` section
-(systemd silently ignores it under `[Service]`). The template
-runs [`homelab-failure-notify`](../_host/usr/local/sbin/homelab-failure-notify), which:
+Every homelab unit has `OnFailure=homelab-failure@%n.service`. When a unit fails, that template starts `homelab-failure-notify`, which sends one alert that quotes the failed run's own `FAILED`, `FAIL` and `ERROR` lines, with anything that looks like a credential removed.
 
-- reads the failed run's own log lines through its invocation ID, `FAILED`/`ERROR` lines
-  first, otherwise the tail;
-- redacts anything that looks like a credential;
-- sends one push per unit per 20 hours, at high priority for the backup and the certificate
-  renewal.
+The same unit sends its own all-clear: its `ExecStartPost` resolves the incident on the next successful run. A failing backup is therefore one alert on the first failed night, a reminder at most every 20 hours while it keeps failing, and one "OK again".
 
-Each unit's `ExecStartPost=` sends the all-clear on its next success. The template itself has
-no `OnFailure=`, because an alert about an alert unit would loop.
+The scripts themselves never alert on their own failure. Two paths for one event is how double alerts happen.
 
-## Is it the ISP?
+## Dead-man switch
 
-When "the internet is slow", the usual cause here is the ISP's international routes in the
-evening, not the Pi. [`homelab-netprobe`](../_host/usr/local/bin/homelab-netprobe) keeps the
-evidence ready.
+Nothing running on a server can report that server's death. `homelab-heartbeat` pings a URL at an outside service every five minutes (`HOMELAB_HEARTBEAT_URL`; healthchecks.io or anything compatible), and that service alerts you when the pings stop.
 
-Every 2 minutes it opens 4 TCP connections to each of:
-- the router (`lan`);
-- 1.1.1.1 and 8.8.8.8 (`near`);
-- three single-region AWS endpoints in Frankfurt, Virginia and Tokyo (`far`).
+The ping is also withheld on purpose in two cases, which turns two silent failures into the same outside alert:
 
-`homelab-netprobe report` prints loss and median connect time per hour, with a reading:
-`house network/Pi`, `ISP (all paths)` or `ISP international`. A connect that took 1 s or
-more counts as a loss, because the kernel retries a dropped SYN only after 1 s.
+1. **The prober is not healthy.** It is what alerts for every endpoint. A hung prober would otherwise go unnoticed until the next daily check.
+2. **The health check has not completed a real run for more than 29 hours.** A dead timer is exactly the kind of thing the health check would have reported.
 
-The far targets are names, so they depend on the Pi's own DNS. A failed lookup is marked and
-never counted as packet loss. Before that rule, a 25-minute AdGuard outage read as
-"international 24% loss". The data lives in `/run` (RAM, 7 days). Nothing is written to the
-flash stick, and the unit logs only at `notice`.
+Set the outside service's grace period to about fifteen minutes, so one missed ping is not an alert.
+
+## Is it the provider?
+
+When "the internet is slow", the server, the home network and the provider's long-distance routes all look the same from the sofa. `homelab-netprobe` opens a few TCP connections every two minutes to the router, to near targets and to far ones, and keeps a week of results in RAM. Nothing is sent anywhere.
+
+```console
+$ homelab-netprobe summary        # one line
+$ homelab-netprobe report 24      # loss and connect time per hour, last 24 hours
+```
+
+How to read it: the router bad means the home network or this server. Near targets bad too means the provider as a whole. Only far targets bad means the provider's long-distance routes. A failed name lookup is recorded as its own kind of row and never counted as packet loss, so a resolver outage cannot pass as a network fault.
 
 ## Planned work
 
-`sudo touch /run/homelab/maintenance` before stopping containers, `sudo rm` it afterwards.
-It does not silence Kuma: 2 retries at 60 s absorb a restart under about 2 minutes. `/run` is
-emptied at boot.
+`sudo homelab maintenance on` before work that takes services down on purpose, `sudo homelab maintenance off` after. See [One switch for planned work](design-decisions.md#one-switch-for-planned-work). Alerts to a person are not silenced by it.
 
-## Tests
+## Adding a check
 
-[`watchdog-tests.sh`](../_host/watchdog-tests.sh) runs the notifier and the network probe
-against stubs, in three layers: shell functions for `curl`, `docker` and `logger`; `PATH`
-stubs that refuse and record; and a `DOCKER_HOST` pointing at a socket that does not exist.
-A run must end with zero `PATH`-stub hits. In this copy: 43 checks, all passing.
+A check is a file of shell in `_host/usr/local/lib/homelab/checks/`, named `NN-something.sh`, sourced by `homelab-health`. It declares its categories and reports what it finds:
 
-The wake-up stub is there because of a real mistake. An earlier run reached the real
-caretaker script by its absolute path and typed 22 fake alert lines into the live session.
-Every side effect a script under test can reach now has an override, and a test that the
-stub was hit.
+```bash
+# shellcheck shell=bash
+# wiki: the wiki's search index is rebuilt every night.
+category wiki
+
+case " $HOMELAB_STACKS " in *" wiki "*) ;; *) return 0 ;; esac    # the stack is off: nothing to check
+
+index=$REPO/wiki/data/search.idx
+if [ ! -e "$index" ]; then
+  problem wiki high "The wiki has no search index ($index)"
+elif [ $(( NOW - $(stat -c %Y "$index") )) -gt 172800 ]; then
+  problem wiki default "The wiki's search index is more than two days old"
+fi
+```
+
+What a check can use:
+
+| | |
+| --- | --- |
+| `category <name> [hours]` | declare an alert topic; `hours` is how often it repeats while the problem lasts (default 20) |
+| `problem <category> <priority> <text>` | report a finding; the highest priority in a category wins |
+| `note <text>` | a line for the log |
+| `save_state <name> <text>`, `read_state <name>` | remember something between runs (not written in a dry run) |
+| `first_seen <name>`, `clear_seen <name>` | when a condition began, for "has lasted N days" checks |
+| `$NOW`, `$REPO`, every `HOMELAB_*` setting | the time of the run, the checkout, the settings |
+
+Then list the file in `_host/MANIFEST`, commit, and `sudo ./_host/install.sh --apply`. Try it with `sudo homelab-health --dry-run`. The all-clear needs no code: when a category has no finding on a later run, the incident is resolved.
+
+A good check names the thing, says what is wrong in the reader's words, and ends with the command that fixes or shows it. Look at the existing ones before writing yours.
+
+## How this is tested
+
+`tests/04-notify.sh` drives the notifier through sends, failures, retries and all-clears against a stand-in endpoint. `tests/05-health.sh` and `tests/06-health-services.sh` put the synthetic server into each broken state and check the finding, the push and the all-clear. `tests/09-watchdogs.sh` runs the installed units through a stand-in `systemctl`, so a failed unit really starts its failure unit. In CI the same chain runs under real systemd against a local webhook endpoint that counts what it receives ([`ci/fake-notifier.py`](../ci/fake-notifier.py)).

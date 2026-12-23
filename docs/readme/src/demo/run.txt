@@ -1,0 +1,24 @@
+$ ./_host/install.sh | tail -n 1
+RESULT: no drift
+$ homelab-backup
+homelab-backup 20261223_234647: 7 sets -> /var/backups/homelab
+ok   adguard: adguard_20261223_234647.tar.gz 4.0K, 1 member, pruned 0
+ok   couchdb: couchdb_20261223_234647.tar.gz 4.0K, 6 members, pruned 0
+ok   kuma: kuma_20261223_234647.tar.gz 4.0K, 1 member, monitor=4, quick_check ok, pruned 0
+ok   vaultwarden: vaultwarden_20261223_234647.tar.gz 12K, 2 members, users=2, quick_check ok, pruned 0
+ok   homeassistant: newest Automatic_backup_two.tar (0h old), linked 0 new, 2 already present, skipped 0 open, pruned 0
+ok   platform: platform_20261223_234647.tar.gz 124K, 54 members from 9 paths, pruned 0
+ok   secrets: secrets_20261223_234647.tar.gz 4.0K, 7 members from 5 paths, pruned 0
+backup run OK: 7 sets in 0s
+$ homelab-restore-drill
+PASS adguard (0h old): 1 file restored, required members present, AdGuardHome.yaml has the expected content
+PASS couchdb (0h old): 3 files restored, required members present
+PASS kuma (0h old): integrity_check ok, monitor=4 (live now 4)
+PASS vaultwarden (0h old): integrity_check ok, users=2 (live now 2), rsa_key.pem identical to live
+PASS homeassistant (0h old): Automatic_backup_two.tar opens, 2 members, link count 2, mode 600
+PASS platform (0h old): 40 files identical to live, git bundle clones at 2bcb279 (57 files, 0 commits behind live)
+PASS secrets (0h old): 6 files identical to live
+restore drill: 7 passed, 0 failed in 0s (restored copies deleted)
+$ homelab-health
+  mirror: newest copy went to 'desktop.example.com' 0h ago
+all healthy (17 categories checked)

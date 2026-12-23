@@ -1,0 +1,34 @@
+$ ./_host/install.sh --bootstrap | tail -n 1
+RESULT: bootstrap complete
+$ ./_host/install.sh --apply | grep ENABLED
+ENABLED homelab-backup.timer (and started)
+ENABLED homelab-restore-drill.timer (and started)
+ENABLED homelab-health.timer (and started)
+ENABLED homelab-netprobe.timer (and started)
+ENABLED homelab-docker-guard.service (and started)
+$ ./_host/install.sh | tail -n 1
+RESULT: no drift
+$ homelab doctor
+WARN  HOMELAB_NOTIFY=off: alerts reach the journal only
+WARN  HOMELAB_HEARTBEAT_URL is empty: nothing outside notices if this server dies
+WARN  HOMELAB_MIRRORS is empty: no copy of the backups leaves this server by itself
+host  x86_64, Example Linux 1, 4 CPU threads, 31 GB memory
+stack caddy vaultwarden couchdb
+parts tls: internal | tailnet: off | notify: off | heartbeat: off | mirrors: off | guard: on | agent: off
+RESULT: settings OK, 3 warning(s)
+$ homelab-backup
+homelab-backup 20261223_234705: 4 sets -> /var/backups/homelab
+ok   couchdb: couchdb_20261223_234705.tar.gz 4.0K, 6 members, pruned 0
+ok   vaultwarden: vaultwarden_20261223_234705.tar.gz 12K, 2 members, users=2, quick_check ok, pruned 0
+ok   platform: platform_20261223_234705.tar.gz 124K, 50 members from 9 paths, pruned 0
+ok   secrets: secrets_20261223_234705.tar.gz 4.0K, 5 members from 5 paths, pruned 0
+backup run OK: 4 sets in 0s
+$ homelab-restore-drill
+PASS couchdb (0h old): 3 files restored, required members present
+PASS vaultwarden (0h old): integrity_check ok, users=2 (live now 2), rsa_key.pem identical to live
+PASS platform (0h old): 36 files identical to live, git bundle clones at c291203 (57 files, 0 commits behind live)
+PASS secrets (0h old): 4 files identical to live
+restore drill: 4 passed, 0 failed in 0s (restored copies deleted)
+$ homelab-health --dry-run
+  mirror: off (HOMELAB_MIRRORS is empty and nothing pulls): the archives exist on this disk only
+all healthy (17 categories checked)
