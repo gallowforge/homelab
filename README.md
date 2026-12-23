@@ -107,7 +107,7 @@ flowchart LR
 - **Docker cannot open a port behind the firewall's back.** Docker publishes ports past the usual host firewall rules. `homelab-docker-guard` fills the one chain Docker reserves for the administrator, so published ports answer the home network and the tailnet and nothing else. [The reasoning](docs/design-decisions.md#the-docker-port-guard).
 - **Updates are automatic and come after the backup.** Images update at 05:30, after the verified 05:00 backup, and only once a release is three days old. [The reasoning](docs/design-decisions.md#updates).
 - **Optional parts are optional.** The tailnet, push notifications, the dead-man switch, the off-server mirror, Home Assistant and the AI operator are each one setting. With any of them off, the rest installs, checks and reports healthy. A test proves that for each one.
-- **Nothing depends on the machine.** No board, distribution, package manager, account name or home path is assumed. The scripts need bash, systemd, Docker with the compose plugin, and a few common tools that `homelab doctor` checks for. A single-board computer works; its temperature and throttling checks switch on only where the kernel offers them.
+- **Nothing depends on the machine.** No board, distribution, package manager, account name or home path is assumed. The scripts need bash, systemd, Docker with the compose plugin, and a few common tools that `homelab doctor` checks for. Nothing is compiled, so the scripts do not care about the architecture; the temperature and throttling checks switch on only where the kernel or the board offers them. What is proven on which platform is under [Limits](#limits).
 - **An AI operator on call, under a written charter.** Optional and off by default. When it is on, an agent session is woken by alerts and once a day, and works inside a [charter](docs/operator-charter.md) that says what wakes it, what it does first, which lines a blanket yes does not move, and the one command that stops it. Every change it makes is a commit with a reason.
 
 ## Quickstart
@@ -289,6 +289,7 @@ What stand-ins cannot prove, CI adds on a fresh hosted machine for every commit 
 
 ## Limits
 
+- **Proven on x86-64 Linux, and nowhere else yet.** The test suite and the static checks pass on x86-64 with bash 5. The CI run installs this copy from scratch on Ubuntu 24.04, x86-64, with Docker Engine and the compose plugin. No run on arm64, on a real install of another distribution, with Podman or with rootless Docker backs any claim here. A host without systemd is not supported. The package list in the `platform` set knows dpkg, pacman, rpm and apk; the check for waiting updates knows apt, pacman's `checkupdates` and dnf, and is silent elsewhere.
 - **It is one server.** No clustering, no high availability. The second resolver covers DNS while the server is down; everything else waits for it.
 - **Backups stay on the server until you say where they go.** `HOMELAB_MIRRORS` pushes them to machines you name over SSH. There is no cloud or off-site target built in, and the `secrets` set never travels by itself.
 - **The port guard writes IPv4 rules with `iptables`** into Docker's `DOCKER-USER` chain. It does not cover IPv6, and it does not apply to a Docker that is set up without that chain.
