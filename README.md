@@ -311,4 +311,4 @@ The server this comes from runs more than this copy shows. Left out: its media a
 - [CHANGELOG.md](CHANGELOG.md): what changed in each release, and what someone coming from 1.0.1 has to do.
 - [MIT](LICENSE).
 
-Made by [Ali Husain](https://gallowforge.github.io).
+Made by [Ali Husain](https://gallowforge.dev).
