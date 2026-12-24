@@ -309,6 +309,7 @@ The server this comes from runs more than this copy shows. Left out: its media a
 
 - [SECURITY.md](SECURITY.md): what is exposed, how secrets are kept out of git and out of travelling backups, and how to report a problem.
 - [CHANGELOG.md](CHANGELOG.md): what changed in each release, and what someone coming from 1.0.1 has to do.
+- [CONTRIBUTING.md](CONTRIBUTING.md): what is welcome, how to work on the scripts without touching a server, and what a change needs before it is merged.
 - [MIT](LICENSE).
 
 Made by [Ali Husain](https://gallowforge.dev).

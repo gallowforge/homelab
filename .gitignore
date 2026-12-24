@@ -14,6 +14,7 @@
 !/.editorconfig
 !/.gitleaks.toml
 !/README.md
+!/CONTRIBUTING.md
 !/LICENSE
 !/SECURITY.md
 !/CHANGELOG.md

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **[CONTRIBUTING.md](CONTRIBUTING.md):** what is welcome and what is not, how to work on the scripts without touching a server, what CI runs, and what a change needs before it is merged.
+
 ## 2.0.1
 
 A release of tests and of two corrections they led to. Every refusal of the backup engine and of the restore drill now has a test of its own, an archive gets its final name only after it was checked, and no picture shows the day it was made. Nothing has to be changed on a server that runs 2.0.0: pull, then `sudo ./_host/install.sh --apply`.
