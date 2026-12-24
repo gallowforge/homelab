@@ -3,7 +3,7 @@ $ ./_host/install.sh | grep -v -E '^(OK|SKIP) '
 DIFF    usr/local/sbin/homelab-backup
         --- live /usr/local/sbin/homelab-backup
         +++ repo _host/usr/local/sbin/homelab-backup
-        @@ -627,4 +627,3 @@
+        @@ -641,4 +641,3 @@
          fi
          log "backup run OK: ${#run_sets[@]} sets in ${dur}s"
          exit 0
@@ -14,6 +14,6 @@ $ ./_host/install.sh --apply | tail -n 2
 REFUSING --apply: _host/ has uncommitted changes. Commit first (or --allow-dirty).
  M _host/usr/local/sbin/homelab-health
 $ git checkout -q _host && ./_host/install.sh --apply | grep installed
-        installed (old saved to /var/backups/homelab-install/20261223-234703/usr/local/sbin/homelab-backup)
+        installed (old saved to /var/backups/homelab-install/20300101-050000/usr/local/sbin/homelab-backup)
 $ ./_host/install.sh | tail -n 1
 RESULT: no drift

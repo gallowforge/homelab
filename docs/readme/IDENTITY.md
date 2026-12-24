@@ -2,7 +2,7 @@
 
 **Straight captures.** Every image is a terminal session, shown flat: monospace text on a plain panel with 10 px corners and a 1 px hairline border (`#30363d` in the dark image, `#d0d7de` in the light one), transparent outside the corners. No perspective, no glow, no window decoration, no drawing.
 
-**Real output.** The text is what this repository's scripts print. `scripts/readme-demo.sh` runs them on a throwaway server made of synthetic data and writes each session to `docs/readme/src/demo/`. A line is a prompt followed by the command exactly as it ran, then whatever it printed. Nothing is edited afterwards, so archive names carry the day the capture was made. The capture stops if any line names the machine it was made on.
+**Real output.** The text is what this repository's scripts print. `scripts/readme-demo.sh` runs them on a throwaway server made of synthetic data and writes each session to `docs/readme/src/demo/`. A line is a prompt followed by the command exactly as it ran, then whatever it printed. Nothing is edited afterwards. Archive names would carry the day a capture was made, so the capture runs with `HOMELAB_STAMP_TIME` set to one fixed instant and every name reads `20300101_050000`; that variable changes names and nothing else, and a real server ignores it. The capture stops if any line names the machine it was made on, or the day.
 
 **Colour says what the line already says.** Green for a result that passed, red for a problem, amber for drift, blue for the command, grey for prompts, comments and notes. Results that end a run are bold. The colours are GitHub's own for each theme, so a panel sits on the page like a code block.
 

@@ -167,6 +167,10 @@ fakebin() { # fakebin <name> <bash body>: a command that exists only for this es
   chmod +x "$FAKE/bin/$1"
 }
 nobin() { mv -f "$FAKE/bin/$1" "$FAKE/bin/.$1.off" 2>/dev/null; return 0; }
+wrap() { # wrap <plain tool> <case arms on "$*">: the real tool, except for the calls the arms name
+  # shellcheck disable=SC2016  # the body of the fake: expanded when it runs
+  fakebin "$1" "$(printf 'case "$*" in\n%s\nesac\nexec "$PLAIN/%s" "$@"' "$2" "$1")"
+}
 
 container() { # container <name> <status> <health> <restarts> [version]
   printf '%s %s %s %s\n' "$2" "$3" "$4" "${5:-}" > "$FAKE/inspect/$1"

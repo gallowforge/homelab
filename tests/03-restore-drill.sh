@@ -97,7 +97,7 @@ fresh
 repack vaultwarden 'mv rsa_key.pem rsa_key.gone'
 run "$D" vaultwarden
 eq "$RC" 1 "exit status"
-like "$OUT" "FAIL vaultwarden: .*rsa_key"
+like "$OUT" "FAIL vaultwarden: vaultwarden_[0-9_]+\.tar\.gz: no member matching '.*rsa_key.*'"
 
 t "FAIL: the signing key in the archive is not the live one"
 fresh
@@ -187,3 +187,100 @@ printf '\n[wiki]\ntype = dir\nkeep = 7\nroot = {repo}/wiki\ninclude = data\nrequ
 run "$D" wiki
 eq "$RC" 0 "exit status"
 like "$OUT" "PASS wiki .*home.md has the expected content"
+
+# ---- every FAIL line, one at a time --------------------------------------------
+# Each test below breaks one thing and expects that thing's own sentence. A
+# check that is switched off lets the drill go on, to a different sentence or
+# to a PASS, so each of these fails when its check is removed.
+#
+# empty_set <set>: the set's folder is there and holds nothing
+empty_set() { mv "$BK/$1" "$BK/$1.away"; mkdir "$BK/$1"; }
+# cut_short <set>: the newest archive ends after 200 bytes
+cut_short() { local a; a=$(newest "$1"); head -c 200 "$a" > "$a.cut"; mv -f "$a.cut" "$a"; }
+# failing <set> <regex>: the drill of this one set failed with this sentence
+failing() {
+  run "$D" "$1"
+  eq "$RC" 1 "exit status"
+  like "$OUT" "^FAIL $1: $2"
+  hasnt "$OUT" "PASS $1"
+  like "$OUT" "restore drill: 0 passed, 1 failed"
+  eq "$(find "$E/dev/shm" -mindepth 1 | wc -l)" 0 "entries left in the work directory"
+}
+
+fresh
+t "FAIL: no archive, for a folder set, a files set and a linked set"
+empty_set adguard; empty_set secrets; empty_set homeassistant
+failing adguard "no archive in /var/backups/homelab/adguard$"
+failing secrets "no archive in /var/backups/homelab/secrets$"
+failing homeassistant "no linked backup in /var/backups/homelab/homeassistant$"
+
+t "FAIL: a cut-off archive, for a database set and a files set"
+cut_short vaultwarden; cut_short platform
+failing vaultwarden "vaultwarden_[0-9_]+\.tar\.gz does not extract$"
+failing platform "platform_[0-9_]+\.tar\.gz does not extract$"
+
+t "FAIL: a required member is gone from a folder set"
+fresh
+repack couchdb 'mv couchdb-etc couchdb-gone'
+failing couchdb "couchdb_[0-9_]+\.tar\.gz: no member matching '\^couchdb-etc/'$"
+
+t "FAIL: a forbidden member is in the archive, even one that equals the live file"
+# shellcheck disable=SC2016  # run inside the unpacked archive: expanded there
+repack platform 'cp "$HOMELAB_ROOT/etc/homelab/homelab.conf" etc/homelab/homelab.conf'
+failing platform "platform_[0-9_]+\.tar\.gz: contains a forbidden member matching '\^etc/homelab/homelab.*conf\\$'$"
+
+t "FAIL: the linked backup opens, and what must be in it is not"
+newest_ha=$(find "$BK/homeassistant" -name '*.tar' -printf '%T@ %p\n' | sort -n | tail -n 1 | cut -d' ' -f2-)
+rm -f "$newest_ha"; tar -cf "$newest_ha" -C "$E/.ha" ./homeassistant.tar.gz
+failing homeassistant "Automatic_backup_[a-z]+\.tar: no member matching 'backup.*json\\$'$"
+
+t "FAIL: the database is in the member list and empty"
+repack vaultwarden ': > db.sqlite3'
+failing vaultwarden "no database in vaultwarden_[0-9_]+\.tar\.gz$"
+
+t "FAIL: the database is sound and the counted table is gone"
+fresh
+repack vaultwarden 'sqlite3 db.sqlite3 "DROP TABLE users;"'
+failing vaultwarden "vaultwarden_[0-9_]+\.tar\.gz: table users cannot be counted in the restored copy$"
+
+t "FAIL: a folder archive that restores folders and no file"
+mkdir -p "$E/srv/homelab/wiki/data"; echo "page one" > "$E/srv/homelab/wiki/data/home.md"
+printf '\n[wiki]\ntype = dir\nkeep = 7\nroot = {repo}/wiki\ninclude = data\nrequire = ^data/\n' >> "$E/etc/homelab/backups.conf"
+"$SBIN/homelab-backup" --only wiki >/dev/null 2>&1
+run "$D" wiki
+eq "$RC" 0 "exit status before the archive is emptied"
+repack wiki 'find data -type f -delete'
+failing wiki "wiki_[0-9_]+\.tar\.gz restored no files$"
+
+t "FAIL: a files archive that restores folders and no file"
+mkdir -p "$E/etc/notes"; echo "a note" > "$E/etc/notes/one.txt"
+printf '\n[notes]\ntype = files\nkeep = 7\npaths = /etc/notes\n' >> "$E/etc/homelab/backups.conf"
+"$SBIN/homelab-backup" --only notes >/dev/null 2>&1
+run "$D" notes
+eq "$RC" 0 "exit status before the archive is emptied"
+repack notes 'find etc -type f -delete'
+failing notes "notes_[0-9_]+\.tar\.gz restored no files$"
+
+t "FAIL: a set's work folder cannot be made"
+wrap mkdir '*/kuma) exit 1 ;;'
+failing kuma "cannot create .*/kuma$"
+nobin mkdir
+
+t "FAIL: a set of a type the drill does not know"
+printf '#!/bin/bash\nprintf "ghost\\tpaper\\t7\\t48\\n"\n' > "$FAKE/engine"; chmod +x "$FAKE/engine"
+HOMELAB_BACKUP_ENGINE=$FAKE/engine failing ghost "unknown type ''$"
+
+t "a drill that is given no sets says so, and that is not a pass"
+printf '#!/bin/bash\nexit 0\n' > "$FAKE/engine"
+HOMELAB_BACKUP_ENGINE=$FAKE/engine run "$D"
+eq "$RC" 2 "exit status"
+like "$OUT" "^FAIL drill: .* --list-sets returned no sets$"
+hasnt "$OUT" "restore drill:"
+
+t "a drill with nowhere to restore to says so, and that is not a pass"
+fakebin mktemp 'exit 1'
+run "$D"
+eq "$RC" 2 "exit status"
+like "$OUT" "^FAIL drill: cannot create a work directory in "
+hasnt "$OUT" "restore drill:"
+nobin mktemp

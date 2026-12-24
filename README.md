@@ -207,18 +207,18 @@ $ homelab up
 
 ```console
 $ sudo homelab-backup
-homelab-backup 20261223_234705: 4 sets -> /var/backups/homelab
-ok   couchdb: couchdb_20261223_234705.tar.gz 4.0K, 6 members, pruned 0
-ok   vaultwarden: vaultwarden_20261223_234705.tar.gz 12K, 2 members, users=2, quick_check ok, pruned 0
-ok   platform: platform_20261223_234705.tar.gz 124K, 50 members from 9 paths, pruned 0
-ok   secrets: secrets_20261223_234705.tar.gz 4.0K, 5 members from 5 paths, pruned 0
+homelab-backup 20300101_050000: 4 sets -> /var/backups/homelab
+ok   couchdb: couchdb_20300101_050000.tar.gz 4.0K, 6 members, pruned 0
+ok   vaultwarden: vaultwarden_20300101_050000.tar.gz 12K, 2 members, users=2, quick_check ok, pruned 0
+ok   platform: platform_20300101_050000.tar.gz 128K, 50 members from 9 paths, pruned 0
+ok   secrets: secrets_20300101_050000.tar.gz 4.0K, 5 members from 5 paths, pruned 0
 backup run OK: 4 sets in 0s
 $ sudo homelab-restore-drill
 PASS couchdb (0h old): 3 files restored, required members present
 PASS vaultwarden (0h old): integrity_check ok, users=2 (live now 2), rsa_key.pem identical to live
-PASS platform (0h old): 36 files identical to live, git bundle clones at c291203 (57 files, 0 commits behind live)
+PASS platform (0h old): 36 files identical to live, git bundle clones at 57f6145 (57 files, 0 commits behind live)
 PASS secrets (0h old): 4 files identical to live
-restore drill: 4 passed, 0 failed in 0s (restored copies deleted)
+restore drill: 4 passed, 0 failed in 1s (restored copies deleted)
 ```
 
 This output is from the same steps on the synthetic data the test suite uses. Your sizes, counts and times will differ. The shape will not: four `ok` lines and four `PASS` lines. The timers run the same two programs through their units, nightly and weekly.
@@ -264,14 +264,14 @@ One command runs everything that can run without a server: `make verify`.
 | Suite | Count | Command |
 | --- | --- | --- |
 | Settings file: parsing, validation, missing and unknown keys | 43 checks | `tests/run.sh settings` |
-| Backup engine: write, verify, prune never the newest three, a failed set keeps everything | 100 checks | `tests/run.sh backup` |
-| Restore drill: pass and fail paths for every set type | 57 checks | `tests/run.sh restore-drill` |
+| Backup engine: write, verify, a final name only after the check, prune never the newest three, every refusal by its own sentence | 465 checks | `tests/run.sh backup` |
+| Restore drill: the pass path, and every `FAIL` line for every set type | 135 checks | `tests/run.sh restore-drill` |
 | Notifier: ntfy and webhook, de-duplication, retries, all-clear rules | 74 checks | `tests/run.sh notify` |
 | Health check: aggregation, one push per category, state | 59 checks | `tests/run.sh health` |
 | Health check: services, certificates, resolvers, guards | 40 checks | `tests/run.sh health-services` |
 | Optional parts: each one off, the rest installs and reports healthy | 44 checks | `tests/run.sh optional-parts` |
-| Install and drift: every state, `--apply` refusing uncommitted files | 101 checks | `tests/run.sh install` |
-| Watchdogs: unit failure alerts, heartbeat, mirror push, certificate renewal, port guard, operator wake-up | 142 checks | `tests/run.sh watchdogs` |
+| Install and drift: every state, `--apply` refusing uncommitted files | 110 checks | `tests/run.sh install` |
+| Watchdogs: unit failure alerts, heartbeat, mirror push, certificate renewal, port guard, operator wake-up | 144 checks | `tests/run.sh watchdogs` |
 | End to end against stand-ins: the eight CI steps from settings to drift | 36 checks | `tests/run.sh e2e` |
 | Static checks: shellcheck on 63 scripts, 7 compose files, 20 units, YAML, the workflow, the Caddyfile, a secret scan of the history | 9 groups | `make lint` |
 
@@ -280,8 +280,10 @@ $ make verify
 ...
 RESULT: static checks passed
 ...
-RESULT: 696 checks in 10 files, all passed
+RESULT: 1150 checks in 10 files, all passed
 ```
+
+Every refusal of the backup engine and of the restore drill has a test that makes that one step fail and expects that step's own sentence, so a check that is switched off or turned around fails a test.
 
 The suite never touches the machine it runs on. Every script is started against a temporary directory that stands in for `/`, with a `PATH` that holds only stand-ins for `docker`, `curl`, `systemctl` and the other commands that would reach outside. The stand-in `systemctl` really runs the installed unit files, so the chain from a failed unit to its one alert is exercised as systemd would run it.
 
@@ -306,7 +308,7 @@ The server this comes from runs more than this copy shows. Left out: its media a
 ## Security, changelog, licence
 
 - [SECURITY.md](SECURITY.md): what is exposed, how secrets are kept out of git and out of travelling backups, and how to report a problem.
-- [CHANGELOG.md](CHANGELOG.md): what changed in 2.0.0, and what someone coming from 1.0.1 has to do.
+- [CHANGELOG.md](CHANGELOG.md): what changed in each release, and what someone coming from 1.0.1 has to do.
 - [MIT](LICENSE).
 
 Made by [Ali Husain](https://gallowforge.github.io).

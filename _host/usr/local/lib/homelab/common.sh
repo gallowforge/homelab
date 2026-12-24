@@ -8,12 +8,17 @@
 # The file is KEY=value lines. It is parsed, never sourced: a value cannot run
 # code, and the same file is a valid `docker compose --env-file`.
 #
-# Two switches exist for tests and for people who want to try the scripts
-# without root. Neither is ever set by a shipped unit:
+# Three switches exist for tests and for people who want to try the scripts
+# without root. None is ever set by a shipped unit:
 #   HOMELAB_ROOT          a directory that stands in for "/" (like DESTDIR):
 #                         settings are read from $HOMELAB_ROOT/etc/homelab, state
 #                         goes to $HOMELAB_ROOT/var/lib/homelab, and so on
 #   HOMELAB_UNPRIVILEGED  1 = do not insist on root and do not chown anything
+#   HOMELAB_STAMP_TIME    seconds since the epoch: the instant that archive
+#                         names are stamped with, for captures that must not
+#                         show the day they were made (see hl_stamp). Read
+#                         only together with HOMELAB_ROOT; a real server
+#                         always stamps with the real clock
 #
 # shellcheck shell=bash
 # shellcheck disable=SC2034  # this is a library: the HL_* names are read by the scripts that source it
@@ -61,6 +66,24 @@ HOMELAB_AGENT_CMD;;;command that starts the agent in its terminal session
 hl_die() { # hl_die <message...>: a configuration error, in plain words
   printf 'homelab: %s\n' "$*" >&2
   exit "$HL_EX_CONFIG"
+}
+
+# hl_stamp <date format>: the time that goes into a NAME: an archive, the
+# folder that keeps replaced host files. It is the real clock.
+#
+# One exception, for the README captures and the tests, so that no picture
+# shows the day it was taken: with HOMELAB_ROOT set AND HOMELAB_STAMP_TIME
+# holding seconds since the epoch, the name carries that instant, in UTC.
+# Without HOMELAB_ROOT, which is every real server, the variable is ignored: a
+# fixed stamp there would give every night's archive the same name, and each
+# would replace the one before. Nothing else reads the variable. Ages, pruning,
+# status files and every "how long ago" always come from the real clock.
+hl_stamp() {
+  if [ -z "${HOMELAB_STAMP_TIME:-}" ] || [ -z "$HL_ROOT" ]; then date "+$1"; return; fi
+  case "$HOMELAB_STAMP_TIME" in
+    *[!0-9]*) hl_die "HOMELAB_STAMP_TIME is '$HOMELAB_STAMP_TIME'. It must be seconds since the epoch, digits only, or unset" ;;
+  esac
+  date -u -d "@$HOMELAB_STAMP_TIME" "+$1"
 }
 
 hl_trim() { local s=$1; s=${s#"${s%%[![:space:]]*}"}; s=${s%"${s##*[![:space:]]}"}; printf '%s' "$s"; }

@@ -81,6 +81,7 @@ So the engine never trusts its own exit code:
 
 - After writing an archive it reads the archive back and requires the members the set must contain (`require`), and none it must not (`forbid`).
 - A SQLite database is copied with the online backup interface and then checked. If a table that had rows last time has none now, the set fails.
+- An archive has a temporary name while it is written and checked. Its final name is the statement that it passed, so the drill, the mirror push and a person restoring by hand never pick up one that did not.
 - Only then is anything pruned, and the newest three archives of a set are never pruned, whatever their age.
 - A set that fails writes nothing, prunes nothing and keeps every older archive. The other sets still run.
 

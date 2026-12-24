@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.0.1
+
+A release of tests and of two corrections they led to. Every refusal of the backup engine and of the restore drill now has a test of its own, an archive gets its final name only after it was checked, and no picture shows the day it was made. Nothing has to be changed on a server that runs 2.0.0: pull, then `sudo ./_host/install.sh --apply`.
+
+### Fixed
+
+- **An archive gets its final name only after its member list passed.** 2.0.0 renamed the archive first and then held its members against `require` and `forbid`. An archive with a missing or a forbidden member carried a trusted name for a moment, and kept it if the run was killed right then. The list is now read from `<archive>.partial`, and the final name is the statement that it passed. `docs/backups-and-restore.md` described an order the code never had, and now describes the real one.
+- **`homelab-backup-push` leaves at home what is not a verified archive**: a file still named `*.partial`, and a link that is still being made.
+- **The image list in the `platform` set fails when Docker does not answer.** The old check looked for a tab in the list, and the headings of the list contain tabs, so it could not fail. A server with no container yet still passes.
+- **The suite runs every script with the broken-pipe signal ignored**, as systemd runs a service and as most CI runners do. A test helper that stopped reading a listing after one line failed that way, and reads all of it now.
+- **Static checks on older tools.** The throwaway root gets the machine's stock targets, which older systemd needs to verify a unit, and the directives for functions called by a trap also name the code older shellcheck uses.
+
+### Added
+
+- **A test for every refusal.** One fault at a time was planted in the backup engine and the restore drill, 105 in all: a check removed, a failed step ignored, a condition turned around. The suite of 2.0.0 noticed 30 of them. Among the 75 it missed was the nightly `quick_check` switched off. This suite notices all 105. It is now 1150 checks in 10 files: 465 for the backup, 135 for the drill.
+- **`HOMELAB_STAMP_TIME`**, for captures and tests: seconds since the epoch, used for the stamp in an archive's name and in the name of the folder that keeps replaced host files. It is read only together with `HOMELAB_ROOT`, so a real server always uses the real clock, and it changes nothing else: ages, pruning and status files still come from the real clock.
+
+### Changed
+
+- **The README images carry no real date.** `scripts/readme-demo.sh` captures its sessions with the stamp fixed at `20300101_050000`, and stops if a capture shows the day it was made. Every image and every quoted session was made again that way.
+
 ## 2.0.0
 
 The repository now describes the server it runs on today, an x86-64 machine instead of a single-board computer, and it can be installed on any Linux server with systemd and Docker. Every site value moved into one settings file, the scripts were renamed and rewritten around it, and the whole thing is covered by a test suite and an end-to-end CI job.

@@ -77,6 +77,31 @@ eq "$RC" 0 "exit status"
 has "$OUT" "RESULT: no drift"
 refuses test -L "$E/usr/local/sbin/homelab-netprobe"
 
+t "the folder of replaced files is named after the real clock"
+t0=$(date +%Y%m%d-%H%M%S)
+echo "# hand edit" >> "$E/usr/local/sbin/homelab-heartbeat"
+run "$I" --apply
+t1=$(date +%Y%m%d-%H%M%S)
+folder=$(find "$E/var/backups/homelab-install" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | tail -n 1)
+like "$folder" "^[0-9]{8}-[0-9]{6}$"
+refuses test "$folder" \< "$t0"
+refuses test "$folder" \> "$t1"
+
+t "HOMELAB_STAMP_TIME gives that folder a fixed name in a capture"
+echo "# hand edit" >> "$E/usr/local/sbin/homelab-heartbeat"
+HOMELAB_STAMP_TIME=1893474000 run "$I" --apply
+eq "$RC" 0 "exit status"
+has "$OUT" "(old saved to /var/backups/homelab-install/20300101-050000/usr/local/sbin/homelab-heartbeat)"
+has "$(cat "$E/var/backups/homelab-install/20300101-050000/usr/local/sbin/homelab-heartbeat")" "# hand edit"
+
+t "a stamp that is not a number of seconds is refused, and nothing is installed"
+echo "# hand edit" >> "$E/usr/local/sbin/homelab-heartbeat"
+HOMELAB_STAMP_TIME=tomorrow run "$I" --apply
+eq "$RC" 78 "exit status"
+has "$OUT" "HOMELAB_STAMP_TIME is 'tomorrow'"
+has "$(cat "$E/usr/local/sbin/homelab-heartbeat")" "# hand edit"
+run "$I" --apply
+
 t "--apply with a path touches only that path"
 echo "# one" >> "$E/usr/local/sbin/homelab-heartbeat"; echo "# two" >> "$E/usr/local/sbin/homelab-notify"
 run "$I" --apply usr/local/sbin/homelab-heartbeat

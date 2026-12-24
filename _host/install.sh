@@ -121,7 +121,7 @@ bootstrap() {
 }
 if [ "$mode" = bootstrap ]; then bootstrap; exit $?; fi
 
-TS=$(date +%Y%m%d-%H%M%S)
+TS=$(hl_stamp %Y%m%d-%H%M%S) || exit $?
 BK="$HL_ROOT/var/backups/homelab-install/$TS"
 TMPD=$(mktemp -d "${TMPDIR:-/tmp}/homelab-install.XXXXXX") || exit 2
 trap 'find "$TMPD" -depth -delete 2>/dev/null' EXIT

@@ -16,7 +16,8 @@
 # which sends ONE deduplicated alert quoting those lines. This script never
 # alerts by itself (that used to cause double alerts).
 #
-# Two rules, both found by TESTING the failure path, not by reading:
+# Three rules. The first two were found by TESTING the failure path, not by
+# reading:
 #  1. Every critical command inside a subshell ends in `|| exit 1` / `|| fail`.
 #     `set -e` is disabled inside a compound command on the left of `||`, and a
 #     failed sqlite3 once still produced a valid-looking archive with no DB.
@@ -24,6 +25,10 @@
 #     members. Never `tar -t | grep -q` under pipefail (grep exits on the first
 #     match, tar gets SIGPIPE, the pipeline "fails"): capture the listing, then
 #     grep a here-string.
+#  3. An archive is written as <name>.partial and gets its final name only
+#     after its member list passed `require` and `forbid`. A final name means
+#     "verified" to everything that reads this folder later: the restore drill,
+#     the mirror push (which never sends a .partial), the pruning, and a person.
 # Plus: `forbid` patterns keep secrets out of sets that leave the server, and
 # the newest 3 archives of a set are never pruned.
 #
@@ -44,7 +49,7 @@ STATUS_DIR=$HL_STATE/backup-status
 LOCK=$HL_RUN/backup.lock
 KEEP_MIN=3
 RETRY_S=${HOMELAB_BACKUP_RETRY_S:-30}   # tests set 0
-TS=$(date +%Y%m%d_%H%M%S)
+TS=$(hl_stamp %Y%m%d_%H%M%S) || exit $?   # the real clock; see hl_stamp
 START=$(date +%s)
 FAILED=()
 
@@ -158,31 +163,40 @@ ensure_dir() { # ensure_dir <dir>: create (root 700) if missing
   if [ "${HOMELAB_UNPRIVILEGED:-0}" = 1 ]; then install -d -m 700 "$1"; else install -d -m 700 -o root -g root "$1"; fi
 }
 
-# verify_archive <set> <archive> <tar-list-flag: -tzf|-tf>
-# Sets MEMBERS. On failure: logs, deletes the archive if it was ours, returns 1.
-verify_archive() {
-  local set=$1 archive=$2 flag=$3 listing re
+# keep_archive <set> <archive>: the last step of a set. The archive was written
+# as <archive>.partial. Its member list is read back and held against `require`
+# and `forbid`, and only an archive that passes is given its final name. So a
+# final name always means "verified": that is the name the restore drill, the
+# mirror push, the pruning and a person in a hurry all trust. Sets MEMBERS.
+# On failure: logs, deletes the partial file, returns 1.
+keep_archive() {
+  local set=$1 archive=$2 part="$2.partial" listing re
   MEMBERS=0
-  if [ ! -s "$archive" ]; then fail "$set" "no archive produced - nothing pruned"; return 1; fi
-  if ! listing=$(tar "$flag" "$archive" 2>/dev/null); then
+  if [ ! -s "$part" ]; then rm -f -- "$part"; fail "$set" "no archive produced - nothing pruned"; return 1; fi
+  if ! listing=$(tar -tzf "$part" 2>/dev/null); then
+    rm -f -- "$part"
     fail "$set" "archive $(basename "$archive") is unreadable - nothing pruned"
-    [ "$flag" = -tzf ] && rm -f -- "$archive"
     return 1
   fi
   for re in $(get "$set" require); do
     if ! grep -qE -- "$re" <<< "$listing"; then
+      rm -f -- "$part"
       fail "$set" "archive has no member matching '$re' - nothing pruned"
-      [ "$flag" = -tzf ] && rm -f -- "$archive"
       return 1
     fi
   done
   for re in $(get "$set" forbid); do
     if grep -qE -- "$re" <<< "$listing"; then
+      rm -f -- "$part"
       fail "$set" "archive contains a FORBIDDEN member matching '$re' - archive deleted, nothing pruned"
-      [ "$flag" = -tzf ] && rm -f -- "$archive"
       return 1
     fi
   done
+  if ! { chmod 600 "$part" && mv -f -- "$part" "$archive"; }; then
+    rm -f -- "$part"
+    fail "$set" "could not give the archive its final name - nothing pruned"
+    return 1
+  fi
   MEMBERS=$(grep -c . <<< "$listing")
   return 0
 }
@@ -335,7 +349,6 @@ run_sqlite() {
       members+=("./$b")
     done
     tar -czf "$archive.partial" -C "$TMP" "${members[@]}" 2>/dev/null || { rm -f "$archive.partial"; echo "tar failed"; exit 1; }
-    chmod 600 "$archive.partial" && mv -f "$archive.partial" "$archive" || { echo "could not finalise the archive"; exit 1; }
     echo "ROWS=${rows}"
   ); rc=$?
   if [ "$rc" -ne 0 ]; then
@@ -343,7 +356,7 @@ run_sqlite() {
     return
   fi
   rows=${out##*ROWS=}
-  verify_archive "$set" "$archive" -tzf || return
+  keep_archive "$set" "$archive" || return
   prune "$set" "$dir" "${set}_[0-9]*.tar.gz" "$(get "$set" keep)"
   write_status "$set" "$archive" "members=$MEMBERS" "rows_${table:-none}=$rows"
   log "ok   $set: $(basename "$archive") $(du -h "$archive" | cut -f1), $(count "$MEMBERS" member), ${table:+$table=$rows, }quick_check ok${same:+, same ok}, pruned $PRUNED"
@@ -365,8 +378,7 @@ run_dir() {
     rm -f -- "$archive.partial"
     fail "$set" "$err - nothing pruned"; return
   fi
-  chmod 600 "$archive.partial" && mv -f "$archive.partial" "$archive" || { fail "$set" "could not finalise the archive"; return; }
-  verify_archive "$set" "$archive" -tzf || return
+  keep_archive "$set" "$archive" || return
   prune "$set" "$dir" "${set}_[0-9]*.tar.gz" "$(get "$set" keep)"
   write_status "$set" "$archive" "members=$MEMBERS"
   log "ok   $set: $(basename "$archive") $(du -h "$archive" | cut -f1), $(count "$MEMBERS" member), pruned $PRUNED"
@@ -472,16 +484,19 @@ gen_packages() { # whichever package manager this distribution has
   [ -s "$out/packages.txt" ]
 }
 gen_docker() { # names, images and digests only - never full inspect (env = secrets)
-  local out=$1
+  local out=$1 answered=1
   {
     printf '# container\timage\timage-id\tstate\tcompose-project\n'
-    timeout 60 docker ps -a --format '{{.Names}}\t{{.Image}}\t{{.ID}}\t{{.State}}\t{{.Label "com.docker.compose.project"}}'
+    timeout 60 docker ps -a --format '{{.Names}}\t{{.Image}}\t{{.ID}}\t{{.State}}\t{{.Label "com.docker.compose.project"}}' || answered=0
     printf '\n# image-id\trepo-tags\trepo-digests (pull by digest to roll back)\n'
     timeout 60 docker image ls -q --no-trunc | sort -u | while read -r id; do
       timeout 20 docker image inspect --format '{{.Id}}\t{{join .RepoTags ","}}\t{{join .RepoDigests ","}}' "$id"
     done
   } > "$out/docker-images.txt" 2>/dev/null
-  grep -q $'\t' "$out/docker-images.txt"
+  # A list written while Docker did not answer holds headings and nothing else,
+  # and it would look like "no containers". No containers at all is fine.
+  [ "$answered" = 1 ] || { echo "docker ps did not answer"; return 1; }
+  return 0
 }
 gen_sysinfo() {
   local out=$1
@@ -534,13 +549,12 @@ run_files() {
       args+=(-C "$TMP" generated)
     fi
     tar_retry err -czf "$archive.partial" "${args[@]}" || { rm -f "$archive.partial"; echo "$err"; exit 1; }
-    chmod 600 "$archive.partial" && mv -f "$archive.partial" "$archive" || { echo "could not finalise the archive"; exit 1; }
     echo "PATHS=${#rel[@]}"
   ); rc=$?
   if [ "$rc" -ne 0 ]; then
     fail "$set" "${out:-archive failed} - nothing pruned"; return
   fi
-  verify_archive "$set" "$archive" -tzf || return
+  keep_archive "$set" "$archive" || return
   prune "$set" "$dir" "${set}_[0-9]*.tar.gz" "$(get "$set" keep)"
   write_status "$set" "$archive" "members=$MEMBERS"
   log "ok   $set: $(basename "$archive") $(du -h "$archive" | cut -f1), $(count "$MEMBERS" member) from $(count "${out##*PATHS=}" path), pruned $PRUNED"

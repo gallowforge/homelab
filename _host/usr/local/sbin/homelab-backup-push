@@ -11,6 +11,9 @@
 #
 #   - Sets in HOMELAB_MIRROR_EXCLUDE never travel (default: secrets), nor does
 #     the hand-made adhoc/ folder. The script refuses rather than sends.
+#   - Only verified archives travel: a file still named *.partial has not
+#     passed its checks yet (homelab-backup), and it stays here. So does a
+#     dot file, which is a link that is still being made.
 #   - No --delete: a destination keeps what it has; prune there, by age.
 #   - Directories arrive 700, files 600.
 #   - A destination that is switched off is not an error: laptops sleep. The
@@ -69,7 +72,8 @@ for dest in $HOMELAB_MIRRORS; do
   if ! ssh "${ssh_opts[@]}" "$host" true 2>/dev/null; then
     echo "$host is not reachable: skipped"; away=$((away + 1)); continue
   fi
-  if rsync -rt --chmod=D700,F600 --partial --timeout=120 -e "ssh ${ssh_opts[*]}" "${src[@]}" "$host:$dir/"; then
+  if rsync -rt --chmod=D700,F600 --partial --timeout=120 --exclude='*.partial' --exclude='.*' \
+       -e "ssh ${ssh_opts[*]}" "${src[@]}" "$host:$dir/"; then
     stamp "$host"; pushed=$((pushed + 1))
     echo "OK pushed ${#src[@]} sets to $host"
   else

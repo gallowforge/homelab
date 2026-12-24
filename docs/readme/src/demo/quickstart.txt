@@ -17,18 +17,18 @@ stack caddy vaultwarden couchdb
 parts tls: internal | tailnet: off | notify: off | heartbeat: off | mirrors: off | guard: on | agent: off
 RESULT: settings OK, 3 warning(s)
 $ homelab-backup
-homelab-backup 20261223_234705: 4 sets -> /var/backups/homelab
-ok   couchdb: couchdb_20261223_234705.tar.gz 4.0K, 6 members, pruned 0
-ok   vaultwarden: vaultwarden_20261223_234705.tar.gz 12K, 2 members, users=2, quick_check ok, pruned 0
-ok   platform: platform_20261223_234705.tar.gz 124K, 50 members from 9 paths, pruned 0
-ok   secrets: secrets_20261223_234705.tar.gz 4.0K, 5 members from 5 paths, pruned 0
+homelab-backup 20300101_050000: 4 sets -> /var/backups/homelab
+ok   couchdb: couchdb_20300101_050000.tar.gz 4.0K, 6 members, pruned 0
+ok   vaultwarden: vaultwarden_20300101_050000.tar.gz 12K, 2 members, users=2, quick_check ok, pruned 0
+ok   platform: platform_20300101_050000.tar.gz 128K, 50 members from 9 paths, pruned 0
+ok   secrets: secrets_20300101_050000.tar.gz 4.0K, 5 members from 5 paths, pruned 0
 backup run OK: 4 sets in 0s
 $ homelab-restore-drill
 PASS couchdb (0h old): 3 files restored, required members present
 PASS vaultwarden (0h old): integrity_check ok, users=2 (live now 2), rsa_key.pem identical to live
-PASS platform (0h old): 36 files identical to live, git bundle clones at c291203 (57 files, 0 commits behind live)
+PASS platform (0h old): 36 files identical to live, git bundle clones at 57f6145 (57 files, 0 commits behind live)
 PASS secrets (0h old): 4 files identical to live
-restore drill: 4 passed, 0 failed in 0s (restored copies deleted)
+restore drill: 4 passed, 0 failed in 1s (restored copies deleted)
 $ homelab-health --dry-run
   mirror: off (HOMELAB_MIRRORS is empty and nothing pulls): the archives exist on this disk only
 all healthy (17 categories checked)

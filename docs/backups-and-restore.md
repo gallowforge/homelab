@@ -29,13 +29,17 @@ The four types:
 
 A set counts as backed up only when all of this held, in this order:
 
-1. The archive was written to a temporary name and is not empty.
-2. Its member list was read back and every `require` pattern matched a member.
-3. No member matched a `forbid` pattern. This is what keeps a `.env` or a private key out of a set that is allowed to leave the server.
-4. For sqlite sets: `quick_check` said `ok`, and a `count` table that had rows at the last verified run still has rows.
-5. Only now is the archive given its final name, the set's status file written, and anything older than `keep` pruned, except the newest three.
+1. For a sqlite set, the content is checked before anything is packed. The database is copied with SQLite's online backup, `quick_check` of the copy said `ok`, a `count` table that had rows at the last verified run still has rows, and a `same` question got the answer the live database gives. A set that fails here writes no archive at all.
+2. The archive was written to a temporary name, `<archive>.partial`, and is not empty.
+3. Its member list was read back from that file and every `require` pattern matched a member.
+4. No member matched a `forbid` pattern. This is what keeps a `.env` or a private key out of a set that is allowed to leave the server.
+5. Only now is the archive given its final name. Then anything older than `keep` is pruned, except the newest three, and the set's status file is written.
 
-If any step fails, the set logs one `FAILED <set>: <why>` line, its new archive is removed, nothing of that set is pruned, and the run goes on with the next set. The run then exits 1, which makes systemd start the failure unit, which sends one alert that quotes the `FAILED` line.
+So a final name always means "verified", and everything that comes later relies on that. The restore drill takes the newest archive of a set. The mirror push sends whole folders and leaves behind anything still named `.partial`. Pruning protects the newest three by name. A person restoring in a hurry picks by name too. An archive that fails step 3 or 4 never had a final name, not for a moment, and a run that is killed halfway leaves a `.partial` that the next runs ignore and later delete.
+
+A link set has no archive of its own. Each finished backup the app made is listed and held against `require`, and only then linked into the set.
+
+If any step fails, the set logs one `FAILED <set>: <why>` line, its new archive is removed, nothing of that set is pruned, its status file keeps the time of the last verified run, and the run goes on with the next set. The run then exits 1, which makes systemd start the failure unit, which sends one alert that quotes the `FAILED` line.
 
 ```console
 $ sudo homelab-backup --check-config     # parse and validate the list
@@ -63,7 +67,7 @@ PASS couchdb (0h old): 3 files restored, required members present
 PASS kuma (0h old): integrity_check ok, monitor=4 (live now 4)
 PASS vaultwarden (0h old): integrity_check ok, users=2 (live now 2), rsa_key.pem identical to live
 PASS homeassistant (0h old): Automatic_backup_two.tar opens, 2 members, link count 2, mode 600
-PASS platform (0h old): 40 files identical to live, git bundle clones at 2bcb279 (57 files, 0 commits behind live)
+PASS platform (0h old): 40 files identical to live, git bundle clones at 1f64755 (57 files, 0 commits behind live)
 PASS secrets (0h old): 6 files identical to live
 restore drill: 7 passed, 0 failed in 0s (restored copies deleted)
 ```
@@ -76,12 +80,12 @@ The drill does not start a second copy of an application from the restored data.
 
 An archive on the same disk as the data is protection against a bad update, not against a dead disk.
 
-**Push.** `HOMELAB_MIRRORS` lists rsync destinations. `homelab-backup-push` runs every twenty minutes and sends the archives to every destination that is reachable right now. A laptop that is asleep is not an error. Directories arrive as mode 700 and files as 600, nothing is ever deleted at the destination, and a changed host key stops the push.
+**Push.** `HOMELAB_MIRRORS` lists rsync destinations. `homelab-backup-push` runs every twenty minutes and sends the verified archives to every destination that is reachable right now. An archive that still has its temporary name stays on the server. A laptop that is asleep is not an error. Directories arrive as mode 700 and files as 600, nothing is ever deleted at the destination, and a changed host key stops the push.
 
 **Pull.** A machine that cannot be reached from the server can fetch the archives itself, and end its job by telling the server that it did:
 
 ```console
-$ rsync -rt --chmod=D700,F600 --rsync-path='sudo rsync' --exclude secrets --exclude adhoc \
+$ rsync -rt --chmod=D700,F600 --rsync-path='sudo rsync' --exclude secrets --exclude adhoc --exclude '*.partial' \
     alex@homelab.example.com:/var/backups/homelab/ /srv/backups/homelab/
 $ ssh alex@homelab.example.com sudo homelab-backup-push --stamp desktop.example.com
 ```

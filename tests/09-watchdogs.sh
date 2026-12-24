@@ -124,6 +124,10 @@ hasnt "$c" "/var/backups/homelab/adhoc"
 has "$c" "alex@desktop.example.com:/srv/backups/homelab/"
 has "$OUT" "push: 1 destination(s) updated, 0 away, held back: secrets adhoc"
 
+t "rsync is told to leave at home what is not a verified archive"
+has "$c" " --exclude=*.partial "     # an archive that has not passed its checks yet
+has "$c" " --exclude=.* "            # a link that is still being made
+
 t "the copy never deletes at the destination, and arrives private"
 hasnt "$c" "--delete"
 has "$c" "--chmod=D700,F600"

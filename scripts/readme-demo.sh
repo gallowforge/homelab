@@ -14,7 +14,15 @@
 #
 # Each session is a list of command lines. A line is written after a "$ " prompt
 # and then run exactly as written; whatever it prints is the capture. Nothing is
-# edited afterwards. The run stops if a capture names the machine it ran on.
+# edited afterwards. The run stops if a capture names the machine it ran on, or
+# the day it was made.
+#
+# The clock: an archive is named after the moment it was written, and a picture
+# of that name would show the day the picture was taken. So the sessions run
+# with HOMELAB_STAMP_TIME set to one fixed instant, 2030-01-01 05:00:00 UTC,
+# and every name carries that. It is the only thing the variable changes (see
+# hl_stamp in _host/usr/local/lib/homelab/common.sh): ages such as "0h old" are
+# still measured with the real clock, and a real server ignores the variable.
 #
 # Needs bash, git, sqlite3, jq, tar, gzip, openssl and python3.
 set -euo pipefail
@@ -27,6 +35,7 @@ for tool in git sqlite3 jq tar gzip openssl python3; do
 done
 
 export LC_ALL=C TZ=UTC PYTHONDONTWRITEBYTECODE=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+export HOMELAB_STAMP_TIME=1893474000      # 2030-01-01 05:00:00 UTC, in every name
 ORIG_PATH=$PATH; export ORIG_PATH
 TEST_TMP=$(mktemp -d "${TMPDIR:-/tmp}/homelab-demo.XXXXXX"); export TEST_TMP
 # shellcheck disable=SC2317,SC2329  # called by the trap
@@ -147,11 +156,16 @@ homelab-restore-drill
 homelab-health --dry-run
 EOF2
 
-# ---- a capture must not name the machine it was made on -----------------------
+# ---- a capture must not name the machine it was made on, or the day ------------
 me=$(id -un)
 if grep -n -F -e "$TEST_TMP" -e "$HOME" -e "$(hostname)" "$OUT"/*.txt \
    || grep -n -w -F -e "$me" "$OUT"/*.txt; then
   echo "readme-demo: a capture names this machine or account (lines above). Not publishable." >&2
+  exit 1
+fi
+# today and yesterday, as a name is stamped and as a person writes a date
+if grep -n -E -e "$(date +%Y%m%d)|$(date +%F)|$(date -d yesterday +%Y%m%d)|$(date -d yesterday +%F)" "$OUT"/*.txt; then
+  echo "readme-demo: a capture shows the day it was made (lines above). Not publishable." >&2
   exit 1
 fi
 echo "RESULT: $(find "$OUT" -name '*.txt' | wc -l) sessions on synthetic data, nothing outside ${TMPDIR:-/tmp} touched"

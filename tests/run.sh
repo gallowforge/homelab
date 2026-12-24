@@ -32,7 +32,7 @@ for c in git sqlite3 tar jq python3 openssl; do
   command -v "$c" >/dev/null 2>&1 || { echo "tests need the command '$c'"; exit 2; }
 done
 # The suite must not depend on who runs it or on what that person has set.
-unset HOMELAB_ROOT HOMELAB_CONF HOMELAB_LIB HOMELAB_UNPRIVILEGED HOMELAB_BACKUP_CONF
+unset HOMELAB_ROOT HOMELAB_CONF HOMELAB_LIB HOMELAB_UNPRIVILEGED HOMELAB_BACKUP_CONF HOMELAB_STAMP_TIME
 export LC_ALL=C TZ=UTC PYTHONDONTWRITEBYTECODE=1
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 
