@@ -30,7 +30,7 @@
 # Paths in backups.conf may use {repo}, {backup_dir}, {operator} and
 # {operator_home}: they are filled in from /etc/homelab/homelab.conf, so the list
 # itself carries no site value.
-# shellcheck disable=SC2015,SC2030,SC2031,SC2329  # A&&B||C is intended; gen_* are called by name
+# shellcheck disable=SC2015,SC2030,SC2031,SC2317,SC2329  # A&&B||C is intended; gen_* are called by name
 set -uo pipefail
 set -f          # no pathname expansion of config values; enabled only where wanted
 umask 077

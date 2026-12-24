@@ -11,8 +11,12 @@ newest() { find "$BK/$1" -name "$1_*.tar.gz" | sort | tail -n 1; }
 repack() {
   local a x; a=$(newest "$1"); x=$E/repack; mkdir -p "$x"
   tar -xzf "$a" -C "$x" && ( cd "$x" && eval "$2" ) || return 1
-  if tar -tzf "$a" | head -n 1 | grep -q '^\./'; then tar -czf "$a" -C "$x" .
-  else ( cd "$x" && find . -mindepth 1 -maxdepth 1 -printf '%P\0' | tar -czf "$a" --null -T - ); fi
+  # the whole listing is read: a reader that stops at the first line breaks the
+  # pipe, and with pipefail that reads as "no ./ prefix"
+  case "$(tar -tzf "$a" | sed -n 1p)" in
+    ./*) tar -czf "$a" -C "$x" . ;;
+    *) ( cd "$x" && find . -mindepth 1 -maxdepth 1 -printf '%P\0' | tar -czf "$a" --null -T - ) ;;
+  esac
   find "$x" -depth -delete
 }
 

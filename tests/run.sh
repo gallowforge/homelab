@@ -10,13 +10,17 @@
 # written under one temporary directory that is deleted at the end
 # (KEEP=1 keeps it and prints where it is).
 set -uo pipefail
+# systemd starts a service with the broken-pipe signal ignored, and so do most
+# CI runners: a writer whose reader has left gets an error instead of dying
+# quietly. The suite runs every script that way, as its timer will.
+trap '' PIPE
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 export REPO
 ORIG_PATH=$PATH
 export ORIG_PATH
 TEST_TMP=$(mktemp -d "${TMPDIR:-/tmp}/homelab-tests.XXXXXX") || exit 2
 export TEST_TMP
-# shellcheck disable=SC2329  # called by the EXIT trap
+# shellcheck disable=SC2317,SC2329  # called by the EXIT trap
 cleanup() {
   if [ "${KEEP:-0}" = 1 ]; then echo "kept: $TEST_TMP"; return; fi
   chmod -R u+rwX "$TEST_TMP" 2>/dev/null

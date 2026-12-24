@@ -29,7 +29,7 @@
 #
 # State (only on real runs): /var/lib/homelab/health/. `last-run` is rewritten
 # on every real run; homelab-heartbeat withholds its ping when that stops.
-# shellcheck disable=SC2034,SC2329  # the helpers and variables below are used by the sourced check files
+# shellcheck disable=SC2034,SC2317,SC2329  # the helpers and variables below are used by the sourced check files
 set -uo pipefail
 export LC_ALL=C
 

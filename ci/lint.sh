@@ -22,7 +22,7 @@ REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$REPO" || exit 2
 STRICT=${STRICT:-0}
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/homelab-lint.XXXXXX") || exit 2
-# shellcheck disable=SC2329  # called by the EXIT trap
+# shellcheck disable=SC2317,SC2329  # called by the EXIT trap
 cleanup() { find "$TMP" -depth -delete 2>/dev/null; }
 trap cleanup EXIT
 fails=0; skips=0
@@ -99,6 +99,12 @@ if have systemd-analyze; then
   done
   find _host/usr/local/sbin -maxdepth 1 -type f -exec cp {} "$r/usr/local/sbin/" \;
   chmod 755 "$r"/usr/local/sbin/*
+  # the targets every unit hangs from (sysinit, basic, timers...) come from this
+  # machine's systemd: older versions refuse a root that has none
+  mkdir -p "$r/usr/lib/systemd/system"
+  for d in /usr/lib/systemd/system /lib/systemd/system; do
+    [ -d "$d" ] && { find "$d" -maxdepth 1 -name '*.target' -type f -exec cp {} "$r/usr/lib/systemd/system/" \; ; break; }
+  done
   n=$(find "$r/etc/systemd/system" -type f | wc -l)
   mapfile -t names < <(find "$r/etc/systemd/system" -type f -printf '%f\n' | sort)
   if systemd-analyze verify --root="$r" "${names[@]}" > "$TMP/sa" 2>&1 && [ ! -s "$TMP/sa" ]; then
